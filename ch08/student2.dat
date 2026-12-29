@@ -1,0 +1,10 @@
+int FindBiggest(int values[], int count)
+{
+  int k, best;
+
+  best = values[0];
+  for (k = 1; k < count; k++) {
+    if (values[k] > best) best = values[k];
+  }
+  return (best);
+}

@@ -1,0 +1,22 @@
+Atlanta
+Boston
+Chicago
+Dallas
+Denver
+Los Angeles
+New York
+Portland
+San Francisco
+Seattle
+Atlanta  <-> Chicago
+Atlanta  <-> Dallas
+Atlanta  <-> New York
+Boston   <-> New York
+Boston   <-> Seattle
+Chicago  <-> Denver
+Dallas   <-> Denver
+Dallas   <-> Los Angeles
+Dallas   <-> San Francisco
+Denver   <-> San Francisco
+Portland <-> San Francisco
+Portland <-> Seattle

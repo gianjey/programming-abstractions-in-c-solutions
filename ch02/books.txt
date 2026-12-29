@@ -1,0 +1,39 @@
+Programming Abstractions in C
+Eric S. Roberts
+QA76.73.C15 R62 1997
+Computer science; C (Computer program language); Data structures
+Addison-Wesley
+1997
+C
+
+The C Programming Language
+Brian W. Kernighan; Dennis M. Ritchie
+QA76.73.C15 K47 1988
+C (Computer program language)
+Prentice Hall
+1988
+C
+
+The Art of Computer Programming, Volume 1
+Donald E. Knuth
+QA76.6 .K64 1997
+Computer science; Algorithms; Data structures
+Addison-Wesley
+1997
+N
+
+Structure and Interpretation of Computer Programs
+Harold Abelson; Gerald Jay Sussman; Julie Sussman
+QA76.6 .A255 1996
+Computer science; LISP (Computer program language)
+MIT Press
+1996
+C
+
+A Christmas Carol
+Charles Dickens
+PR4572 .C68 1843
+Christmas stories; Fiction
+Chapman and Hall
+1843
+N

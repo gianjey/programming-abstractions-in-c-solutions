@@ -1,0 +1,12 @@
+BBN <-> CMU
+BBN <-> MIT
+CMU <-> NRL
+CMU <-> UTAH
+HARV <-> MIT
+HARV <-> UTAH
+MIT <-> NRL
+NRL <-> RAND
+RAND <-> UCLA
+SRI <-> STAN
+SRI <-> UTAH
+STAN <-> UCLA
