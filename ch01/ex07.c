@@ -14,12 +14,12 @@
 /*
  * Constants
  * ---------
- * LowerLimit -- First number tested
- * UpperLimit -- Last number tested
+ * FirstCandidate -- Smallest number examined
+ * LastCandidate  -- Largest number examined
  */
 
-#define LowerLimit 1
-#define UpperLimit 9999
+#define FirstCandidate 1
+#define LastCandidate 9999
 
 /* Private function prototypes */
 
@@ -31,7 +31,7 @@ int main(void)
 {
     int i;
 
-    for (i = LowerLimit; i <= UpperLimit; i++) {
+    for (i = FirstCandidate; i <= LastCandidate; i++) {
         if (IsPerfect(i)) printf("%d\n", i);
     }
     return 0;

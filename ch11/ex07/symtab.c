@@ -18,12 +18,13 @@
 /*
  * Constants
  * ---------
- * NBuckets   -- Number of elements in the array (a prime)
- * Multiplier -- Multiplier of the linear congruence used by Hash
+ * NBuckets       -- Number of elements in the array (a prime)
+ * HashMultiplier -- Factor applied to the running hash code
+ *                   before each character of the key is added
  */
 
 #define NBuckets MaxSymbols
-#define Multiplier -1664117991L
+#define HashMultiplier -1664117991L
 
 /*
  * Type: entryT
@@ -51,7 +52,7 @@ struct symtabCDT {
 /* Private function prototypes */
 
 static int FindEntry(symtabADT table, string key);
-static int Hash(string s, int nBuckets);
+static int HomeIndex(string key);
 
 /* Exported entries */
 
@@ -127,7 +128,7 @@ void DeleteSymbol(symtabADT table, string key)
     table->nEntries--;
     i = (hole + 1) % NBuckets;
     while (table->array[i].key != NULL) {
-        home = Hash(table->array[i].key, NBuckets);
+        home = HomeIndex(table->array[i].key);
         if ((i - home + NBuckets) % NBuckets
                 >= (i - hole + NBuckets) % NBuckets) {
             table->array[hole] = table->array[i];
@@ -166,7 +167,7 @@ static int FindEntry(symtabADT table, string key)
 {
     int index, n;
 
-    index = Hash(key, NBuckets);
+    index = HomeIndex(key);
     for (n = 0; n < NBuckets; n++) {
         if (table->array[index].key == NULL
                 || StringEqual(table->array[index].key, key)) {
@@ -178,21 +179,28 @@ static int FindEntry(symtabADT table, string key)
 }
 
 /*
- * Function: Hash
- * Usage: bucket = Hash(key, nBuckets);
- * ------------------------------------
- * Converts a key into an index between 0 and nBuckets - 1 by a
- * linear congruence over the characters of the key.
+ * Function: HomeIndex
+ * Usage: index = HomeIndex(key);
+ * ------------------------------
+ * Returns the index of the element in which the probe sequence of
+ * key starts (its hash code), a number between 0 and NBuckets - 1.
+ * The characters of the key are reduced to one unsigned number by
+ * the linear congruence method (for each character, the code is
+ * multiplied by HashMultiplier and the character is added to it,
+ * letting the arithmetic overflow), of which the function takes
+ * the remainder of the division by the size of the array.  The
+ * arithmetic is that of the hash function of Chapter 11 of the
+ * book.
  */
 
-static int Hash(string s, int nBuckets)
+static int HomeIndex(string key)
 {
-    unsigned long hashcode;
-    int i;
+    unsigned long code;
+    char *p;
 
-    hashcode = 0;
-    for (i = 0; s[i] != '\0'; i++) {
-        hashcode = hashcode * Multiplier + s[i];
+    code = 0;
+    for (p = key; *p != '\0'; p++) {
+        code = code * HashMultiplier + *p;
     }
-    return (hashcode % nBuckets);
+    return (code % NBuckets);
 }

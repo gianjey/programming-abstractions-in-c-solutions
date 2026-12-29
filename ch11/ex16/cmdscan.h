@@ -122,7 +122,7 @@ void *GetCommandData(cmdScannerADT cs);
  * that is not a command name.  Inside fn, GetCommandName returns
  * the offending token and the scanner functions deliver the rest
  * of the line.  If fn is NULL, which is the initial state, the
- * package displays the message "Undefined command: xxx".
+ * package displays the message "Unknown command: xxx".
  */
 
 void SetUndefinedCommandFn(cmdScannerADT cs, cmdFnT fn);

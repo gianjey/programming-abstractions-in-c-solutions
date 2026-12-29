@@ -151,7 +151,7 @@ arcADT NewArc(nodeADT n1, nodeADT n2)
     arcADT arc;
 
     if (n1->graph != n2->graph) {
-        Error("NewArc: Nodes are in different graphs");
+        Error("NewArc: the two nodes belong to different graphs");
     }
     arc = New(arcADT);
     arc->from = n1;
@@ -174,7 +174,7 @@ bool IsConnected(nodeADT n1, nodeADT n2)
     arcADT arc;
 
     if (n1->graph != n2->graph) {
-        Error("IsConnected: Nodes are in different graphs");
+        Error("IsConnected: the two nodes belong to different graphs");
     }
     for (ap = n1->arcsFrom; ap != NULL; ap = ListTail(ap)) {
         arc = ListHead(ap);

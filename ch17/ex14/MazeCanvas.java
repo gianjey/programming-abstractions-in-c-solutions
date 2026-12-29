@@ -351,10 +351,10 @@ public class MazeCanvas extends Canvas implements MouseListener
         int x = originX() + (high % cols) * cell;
         int y = originY() + (high / cols) * cell;
 
-        if (high == low + 1) {
-            return (new int[] { x, y, x, y + cell });       /* Vertical   */
-        } else {
+        if (high == low + cols) {
             return (new int[] { x, y, x + cell, y });       /* Horizontal */
+        } else {
+            return (new int[] { x, y, x, y + cell });       /* Vertical   */
         }
     }
 

@@ -112,7 +112,8 @@ void MapSymbolTable(symtabFnT fn, symtabADT table, void *clientData)
  * Function: FindKey
  * Usage: found = FindKey(table, key, &index);
  * -------------------------------------------
- * Looks for key by binary search.  If the key is in the table, the
+ * Looks for key by binary search, narrowing down a range of count
+ * pairs that begins at index first.  If the key is in the table, the
  * function stores its index in *pIndex and returns TRUE.  If not,
  * it stores the index at which the key must be inserted to keep
  * the array sorted and returns FALSE.
@@ -120,24 +121,25 @@ void MapSymbolTable(symtabFnT fn, symtabADT table, void *clientData)
 
 static bool FindKey(symtabADT table, string key, int *pIndex)
 {
-    int lh, rh, mid, cmp;
+    int first, count, half, sign;
 
-    lh = 0;
-    rh = table->nPairs - 1;
-    while (lh <= rh) {
-        mid = lh + (rh - lh) / 2;
-        cmp = StringCompare(key, table->array[mid].key);
-        if (cmp == 0) {
-            *pIndex = mid;
+    first = 0;
+    count = table->nPairs;
+    while (count > 0) {
+        half = count / 2;
+        sign = StringCompare(key, table->array[first + half].key);
+        if (sign == 0) {
+            *pIndex = first + half;
             return (TRUE);
         }
-        if (cmp < 0) {
-            rh = mid - 1;
+        if (sign > 0) {
+            first += half + 1;
+            count -= half + 1;
         } else {
-            lh = mid + 1;
+            count = half;
         }
     }
-    *pIndex = lh;
+    *pIndex = first;
     return (FALSE);
 }
 

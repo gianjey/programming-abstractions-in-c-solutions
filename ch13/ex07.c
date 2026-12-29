@@ -34,7 +34,7 @@ typedef struct nodeT {
 /* Private function prototypes */
 
 int Height(treeT tree);
-static void InsertNode(treeT *tptr, string key);
+static void AddKey(treeT *rootPtr, string key);
 static void DisplayStructure(treeT t, int depth);
 
 /* Main program */
@@ -53,7 +53,7 @@ int main(void)
             printf("Key: ");
             key = GetLine();
             if (key == NULL || StringLength(key) == 0) break;
-            InsertNode(&tree, key);
+            AddKey(&tree, key);
         }
         if (tree == NULL) break;
         DisplayStructure(tree, 0);
@@ -82,33 +82,32 @@ int Height(treeT tree)
 }
 
 /*
- * Function: InsertNode
- * Usage: InsertNode(&tree, key);
- * ------------------------------
- * This function adds key to the binary search tree whose root
- * pointer is stored at the address tptr.  No balancing is done,
- * and a key that is already in the tree is ignored.
+ * Function: AddKey
+ * Usage: AddKey(&tree, key);
+ * --------------------------
+ * This function adds a copy of key to the binary search tree
+ * whose root pointer is the variable at the address rootPtr.  It
+ * follows the links down from that variable until it either
+ * meets the key, in which case there is nothing to add, or
+ * arrives at an empty link, which is where the new node goes.
+ * No balancing is done.
  */
 
-static void InsertNode(treeT *tptr, string key)
+static void AddKey(treeT *rootPtr, string key)
 {
-    treeT t;
-    int sign;
+    treeT *link, node;
+    int cmp;
 
-    t = *tptr;
-    if (t == NULL) {
-        t = New(treeT);
-        t->key = CopyString(key);
-        t->left = t->right = NULL;
-        *tptr = t;
-        return;
+    for (link = rootPtr; *link != NULL; ) {
+        cmp = StringCompare(key, (*link)->key);
+        if (cmp == 0) return;
+        link = (cmp < 0) ? &(*link)->left : &(*link)->right;
     }
-    sign = StringCompare(key, t->key);
-    if (sign < 0) {
-        InsertNode(&t->left, key);
-    } else if (sign > 0) {
-        InsertNode(&t->right, key);
-    }
+    node = New(treeT);
+    node->left = NULL;
+    node->right = NULL;
+    node->key = CopyString(key);
+    *link = node;
 }
 
 /*

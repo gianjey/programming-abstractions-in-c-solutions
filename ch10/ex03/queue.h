@@ -34,7 +34,7 @@ typedef struct queueCDT *queueADT;
  * Function: NewQueue
  * Usage: queue = NewQueue();
  * --------------------------
- * Allocates and returns an empty queue.
+ * Creates a queue that holds no elements yet.
  */
 
 queueADT NewQueue(void);
@@ -53,7 +53,7 @@ void FreeQueue(queueADT queue);
  * Function: Enqueue
  * Usage: Enqueue(queue, element);
  * -------------------------------
- * Adds element at the end of the queue.
+ * Puts element behind everything already in the queue.
  */
 
 void Enqueue(queueADT queue, queueElementT element);
@@ -73,7 +73,8 @@ queueElementT Dequeue(queueADT queue);
  * Usage: if (QueueIsEmpty(queue)) . . .
  *        if (QueueIsFull(queue)) . . .
  * -------------------------------------
- * These functions test whether the queue is empty or full.
+ * QueueIsEmpty is TRUE when the queue holds no elements;
+ * QueueIsFull is TRUE when it has no room for another one.
  * Calling Enqueue on a full queue is an error.
  */
 
@@ -84,7 +85,7 @@ bool QueueIsFull(queueADT queue);
  * Function: QueueLength
  * Usage: n = QueueLength(queue);
  * ------------------------------
- * Returns the number of elements in the queue.
+ * Tells how many elements are in the queue at the moment.
  */
 
 int QueueLength(queueADT queue);

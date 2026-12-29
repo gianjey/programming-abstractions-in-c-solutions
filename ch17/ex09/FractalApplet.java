@@ -33,7 +33,6 @@ import java.awt.event.ItemEvent;
 import java.awt.event.ItemListener;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
-import java.util.Hashtable;
 
 public class FractalApplet extends Panel implements ItemListener
 {
@@ -42,7 +41,24 @@ public class FractalApplet extends Panel implements ItemListener
     static final int MaxOrder = 5;      /* Highest order offered     */
     static final int InitialOrder = 2;  /* Order shown at the start  */
 
-    private Hashtable<String, Color> colorTable;  /* Names to colors */
+    /*
+     * Constants: ColorNames, Colors
+     * -----------------------------
+     * The entries of the color menu, in the order in which they
+     * are shown, and the color that each name stands for:
+     * Colors[i] is the color called ColorNames[i].
+     */
+
+    private static final String[] ColorNames = {
+        "Black", "Red", "Green", "Blue",
+        "Cyan", "Magenta", "Yellow", "White"
+    };
+
+    private static final Color[] Colors = {
+        Color.black, Color.red, Color.green, Color.blue,
+        Color.cyan, Color.magenta, Color.yellow, Color.white
+    };
+
     private Choice colorChoice;         /* Menu of color choices     */
     private Choice orderChoice;         /* Menu of orders            */
     private FractalCanvas canvas;       /* Where the fractal appears */
@@ -91,12 +107,18 @@ public class FractalApplet extends Panel implements ItemListener
      *        selectOrder(digits);
      * ---------------------------------
      * Apply a menu selection, given as the text of the selected
-     * item, to the canvas.
+     * item, to the canvas.  A name that is not in the menu of
+     * colors stands for no color (null).
      */
 
     void selectColor(String name)
     {
-        canvas.setColor(colorTable.get(name));
+        Color color = null;
+
+        for (int i = 0; i < ColorNames.length; i++) {
+            if (ColorNames[i].equals(name)) color = Colors[i];
+        }
+        canvas.setColor(color);
     }
 
     void selectOrder(String digits)
@@ -110,31 +132,18 @@ public class FractalApplet extends Panel implements ItemListener
     }
 
     /*
-     * Private methods: initColorChoice, addColorChoice
-     * ------------------------------------------------
-     * Create the color menu together with the table that maps
-     * each color name to the Color object.
+     * Private method: initColorChoice
+     * -------------------------------
+     * Creates the menu of colors from the array of their names.
      */
 
     private void initColorChoice()
     {
-        colorTable = new Hashtable<String, Color>();
         colorChoice = new Choice();
-        addColorChoice("Black", Color.black);
-        addColorChoice("Red", Color.red);
-        addColorChoice("Green", Color.green);
-        addColorChoice("Blue", Color.blue);
-        addColorChoice("Cyan", Color.cyan);
-        addColorChoice("Magenta", Color.magenta);
-        addColorChoice("Yellow", Color.yellow);
-        addColorChoice("White", Color.white);
+        for (String name : ColorNames) {
+            colorChoice.add(name);
+        }
         colorChoice.addItemListener(this);
-    }
-
-    private void addColorChoice(String name, Color color)
-    {
-        colorTable.put(name, color);
-        colorChoice.add(name);
     }
 
     /*

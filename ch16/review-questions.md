@@ -220,8 +220,11 @@
     ```
 
     The shortest path is Portland → San Francisco → Dallas → Atlanta, 2743 miles. (The
-    mileages are those of Figure 16-5; Atlanta–Chicago is 588, the value implied by the
-    trace of Figure 16-10.)
+    mileages are those of Figure 16-5, with one exception: the figure prints 599 for
+    Atlanta–Chicago, but the trace of Figure 16-10 goes from Chicago at 1861 to Atlanta at
+    2449, which is 588 miles. This trace uses 588, to agree with Figure 16-10; with 599 the
+    only difference would be the path through Chicago, enqueued at 3010 instead of 2999.
+    The result is the same.)
 
 30. **Inserting 1521.** The new node becomes the left child of 1861 (next free position on
     the bottom level). 1521 < 1861, so they are exchanged; 1521 < 1604, so it is exchanged

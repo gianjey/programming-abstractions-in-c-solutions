@@ -19,7 +19,7 @@
 /* Private function prototypes */
 
 static listADT ExpandList(listADT list);
-static listADT ListConcat(listADT list1, listADT list2);
+static listADT ExpandFrom(listADT sublist, listADT others);
 static listADT ReadListOfLists(int n);
 static void DisplayListOfLists(listADT list);
 
@@ -45,34 +45,36 @@ int main(void)
  * -------------------------------
  * Takes a list whose elements are lists and returns a new list made
  * of the elements of those sublists linked together in order.  The
- * expansion of the empty list is empty.  Otherwise the result is
- * the first sublist followed by the expansion of the remaining
- * ones.  Neither the argument nor its sublists are changed; the
- * cells of the last sublist are shared with the result, which is
- * safe because lists are immutable.
+ * expansion of the empty list is empty.  Neither the argument nor
+ * its sublists are changed.  The work is done by ExpandFrom, which
+ * is started with no sublist in progress.
  */
 
 static listADT ExpandList(listADT list)
 {
-    if (list == NULL) return (NULL);
-    return (ListConcat(ListHead(list), ExpandList(ListTail(list))));
+    return (ExpandFrom(NULL, list));
 }
 
 /*
- * Function: ListConcat
- * Usage: list = ListConcat(list1, list2);
- * ---------------------------------------
- * Returns the list of the elements of list1 followed by those of
- * list2.  This is the concatenation function discussed in the
- * chapter, written again here: the cells of list1 are copied and
- * list2 is shared.
+ * Function: ExpandFrom
+ * Usage: flat = ExpandFrom(sublist, others);
+ * ------------------------------------------
+ * Returns the elements of sublist followed by the elements of all
+ * the lists that are the elements of others.  As long as sublist
+ * has elements, its head is the head of the result and the same
+ * problem is solved for its tail.  When it runs out, the next
+ * sublist is taken from others; when others is empty as well,
+ * nothing is left and the result is the empty list.
  */
 
-static listADT ListConcat(listADT list1, listADT list2)
+static listADT ExpandFrom(listADT sublist, listADT others)
 {
-    if (list1 == NULL) return (list2);
-    return (ListCons(ListHead(list1),
-                     ListConcat(ListTail(list1), list2)));
+    if (sublist != NULL) {
+        return (ListCons(ListHead(sublist),
+                         ExpandFrom(ListTail(sublist), others)));
+    }
+    if (others == NULL) return (NULL);
+    return (ExpandFrom(ListHead(others), ListTail(others)));
 }
 
 /*

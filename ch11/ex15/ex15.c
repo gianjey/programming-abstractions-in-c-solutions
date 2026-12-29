@@ -6,19 +6,22 @@
  * the user and executes them on a symbol table whose values are
  * strings:
  *
- *     enter key = value    Enter a new value for the key
- *     lookup key           Look up and display the value of the key
- *     list                 Display all the key/value pairs
- *     clear                Eliminate all entries
- *     help                 Display the list of commands
- *     quit                 Exit from the program
+ *     enter key = value    Bind the key to the value
+ *     lookup key           Show the value bound to the key
+ *     list                 Show every key with its value
+ *     clear                Empty the table
+ *     help                 Show the list of commands
+ *     quit                 Leave the program
  *
  * Each line is divided into tokens by the scanner abstraction, so
  * keys and values are single tokens (a run of letters and digits,
  * or one punctuation character).  The commands are dispatched
- * through a second symbol table that maps each command name to a
- * record holding a pointer to the function that implements it, the
- * technique described in the section on command dispatch tables.
+ * through a second symbol table, as proposed in the section on
+ * command dispatch tables: every command is implemented by a
+ * function of its own, and the table maps each command name to a
+ * record that holds a pointer to that function.  In this program
+ * the records are the elements of a constant array that describes
+ * the commands, which also supplies the text displayed by help.
  *
  * The symbol table, iterator and scanner packages are in ../lib.
  */
@@ -40,21 +43,28 @@
 typedef void (*commandFnT)(void);
 
 /*
- * Type: commandEntryT
- * -------------------
- * The value stored in the command table for each command name.
- * The function pointer is wrapped in a structure because ANSI C
- * does not allow a function pointer to be stored as a void *.
+ * Type: commandT
+ * --------------
+ * The description of one command: its name, the function that
+ * carries it out, and the two columns of its line in the list
+ * displayed by help (how to type it and what it does).  The
+ * command table stores the address of one of these records for
+ * each name; a record is a data object, so its address can be kept
+ * in a void * (which the C standard does not guarantee for the
+ * address of a function).
  */
 
 typedef struct {
-    commandFnT fn;
-} *commandEntryT;
+    string name;
+    commandFnT run;
+    string syntax;
+    string effect;
+} commandT;
 
 /*
  * Private variables
  * -----------------
- * commandTable -- Maps command names to commandEntryT records
+ * commandTable -- Maps each command name to its commandT record
  * symbolTable  -- The table that the commands operate on
  * scanner      -- Scanner holding the rest of the current line
  * quitFlag     -- Set by the quit command to stop the main loop
@@ -67,18 +77,35 @@ static bool quitFlag;
 
 /* Private function prototypes */
 
-static void InitCommandTable(void);
-static void DefineCommand(string cmd, commandFnT fn);
-static void ExecuteCommand(string cmd);
 static void EnterCmd(void);
 static void LookupCmd(void);
 static void ListCmd(void);
 static void ClearCmd(void);
 static void HelpCmd(void);
 static void QuitCmd(void);
+static void BuildCommandTable(void);
+static void Dispatch(string name);
 static bool EndOfCommand(void);
 static void FreeValues(symtabADT table);
 static void FreeValue(string key, void *value, void *clientData);
+
+/*
+ * Private constant: commands
+ * --------------------------
+ * The commands of the program, in the order in which help lists
+ * them.  A new command needs a function and a line in this array.
+ */
+
+static commandT commands[] = {
+    { "enter", EnterCmd, "enter key = value", "Bind the key to the value." },
+    { "lookup", LookupCmd, "lookup key", "Show the value bound to the key." },
+    { "list", ListCmd, "list", "Show every key with its value." },
+    { "clear", ClearCmd, "clear", "Empty the table." },
+    { "help", HelpCmd, "help", "Show this list of commands." },
+    { "quit", QuitCmd, "quit", "Leave the program." }
+};
+
+#define NCommands ((int) (sizeof commands / sizeof commands[0]))
 
 /* Main program */
 
@@ -86,7 +113,7 @@ int main(void)
 {
     string line;
 
-    InitCommandTable();
+    BuildCommandTable();
     symbolTable = NewSymbolTable();
     scanner = NewScanner();
     SetScannerSpaceOption(scanner, IgnoreSpaces);
@@ -98,7 +125,7 @@ int main(void)
         if (line == NULL) break;
         SetScannerString(scanner, line);
         if (MoreTokensExist(scanner)) {
-            ExecuteCommand(ReadToken(scanner));
+            Dispatch(ReadToken(scanner));
         }
         FreeBlock(line);
     }
@@ -108,58 +135,43 @@ int main(void)
 /* Command table functions */
 
 /*
- * Function: InitCommandTable
- * Usage: InitCommandTable();
- * --------------------------
- * Creates the command table and defines the commands.
- */
-
-static void InitCommandTable(void)
-{
-    commandTable = NewSymbolTable();
-    DefineCommand("enter", EnterCmd);
-    DefineCommand("lookup", LookupCmd);
-    DefineCommand("list", ListCmd);
-    DefineCommand("clear", ClearCmd);
-    DefineCommand("help", HelpCmd);
-    DefineCommand("quit", QuitCmd);
-}
-
-/*
- * Function: DefineCommand
- * Usage: DefineCommand(cmd, fn);
- * ------------------------------
- * Associates the command name cmd with the function fn.
- */
-
-static void DefineCommand(string cmd, commandFnT fn)
-{
-    commandEntryT entry;
-
-    entry = New(commandEntryT);
-    entry->fn = fn;
-    Enter(commandTable, cmd, entry);
-}
-
-/*
- * Function: ExecuteCommand
- * Usage: ExecuteCommand(cmd);
+ * Function: BuildCommandTable
+ * Usage: BuildCommandTable();
  * ---------------------------
- * Looks the command name up in the command table and calls the
- * corresponding function, which reads any arguments it needs from
- * the scanner.  Command names are not case sensitive.
+ * Creates the command table and enters every element of the
+ * commands array under its name.
  */
 
-static void ExecuteCommand(string cmd)
+static void BuildCommandTable(void)
 {
-    commandEntryT entry;
+    int i;
 
-    entry = Lookup(commandTable, ConvertToLowerCase(cmd));
-    if (entry == UNDEFINED) {
-        printf("Undefined command: %s\n", cmd);
-        return;
+    commandTable = NewSymbolTable();
+    for (i = 0; i < NCommands; i++) {
+        Enter(commandTable, commands[i].name, &commands[i]);
     }
-    entry->fn();
+}
+
+/*
+ * Function: Dispatch
+ * Usage: Dispatch(name);
+ * ----------------------
+ * Finds the command called name (in any mixture of upper and lower
+ * case) in the command table and calls its function, which reads
+ * the arguments it needs from the scanner.  A name that is not in
+ * the table is reported to the user.
+ */
+
+static void Dispatch(string name)
+{
+    commandT *command;
+
+    command = Lookup(commandTable, ConvertToLowerCase(name));
+    if (command != UNDEFINED) {
+        command->run();
+    } else {
+        printf("Unknown command: %s\n", name);
+    }
 }
 
 /* Command functions */
@@ -261,18 +273,18 @@ static void ClearCmd(void)
 /*
  * Function: HelpCmd
  * -----------------
- * Implements "help".
+ * Implements "help": displays one line for each element of the
+ * commands array.
  */
 
 static void HelpCmd(void)
 {
+    int i;
+
     printf("Commands:\n");
-    printf("  enter key = value   Enter a new value for the specified key.\n");
-    printf("  lookup key          Look up and display the value of the key.\n");
-    printf("  list                Display all the key/value pairs.\n");
-    printf("  clear               Eliminate all entries.\n");
-    printf("  help                Display this list of commands.\n");
-    printf("  quit                Exit from the program.\n");
+    for (i = 0; i < NCommands; i++) {
+        printf("  %-20s%s\n", commands[i].syntax, commands[i].effect);
+    }
 }
 
 /*

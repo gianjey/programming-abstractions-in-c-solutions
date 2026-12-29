@@ -22,7 +22,10 @@
  *
  * The network is read from a file in the format of the graphio.h
  * interface of exercise 1; the file arpanet.txt contains the
- * ten-node network shown in the book.
+ * ten-node network shown in the book.  The links are expected to
+ * work in both directions (lines of the form "x <-> y"): with a
+ * one-way arc x -> y, node y would learn a route to x that it
+ * cannot actually use.
  */
 
 #include <stdio.h>

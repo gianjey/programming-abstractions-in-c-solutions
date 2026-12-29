@@ -51,10 +51,19 @@
 static double originX, originY, squareSize;
 static int mazeWidth, mazeHeight;
 
+/*
+ * Constant: NDirections
+ * ---------------------
+ * The number of values of directionT, which are numbered from
+ * North (0) to West (3).
+ */
+
+#define NDirections 4
+
 /* Private function prototypes */
 
 static bool SolveMaze(pointT pt);
-static pointT AdjacentPoint(pointT pt, directionT dir);
+static pointT NeighborOf(pointT pt, directionT dir);
 static void InitDiagram(void);
 static void DrawMaze(void);
 static void DrawWall(pointT pt, directionT dir);
@@ -99,36 +108,39 @@ int main(void)
 
 static bool SolveMaze(pointT pt)
 {
-    directionT dir;
+    bool escaped;
+    int d;
 
     if (OutsideMaze(pt)) return (TRUE);
     if (IsMarked(pt)) return (FALSE);
     MarkSquare(pt);
-    for (dir = North; dir <= West; dir++) {
-        if (!WallExists(pt, dir) && SolveMaze(AdjacentPoint(pt, dir))) {
-            return (TRUE);
-        }
+    escaped = FALSE;
+    for (d = 0; d < NDirections && !escaped; d++) {
+        if (WallExists(pt, (directionT) d)) continue;
+        escaped = SolveMaze(NeighborOf(pt, (directionT) d));
     }
-    UnmarkSquare(pt);
-    return (FALSE);
+    if (!escaped) UnmarkSquare(pt);
+    return (escaped);
 }
 
 /*
- * Function: AdjacentPoint
- * Usage: newpt = AdjacentPoint(pt, dir);
- * --------------------------------------
- * Returns the point one step away from pt in direction dir.
+ * Function: NeighborOf
+ * Usage: next = NeighborOf(pt, dir);
+ * ----------------------------------
+ * Returns the square that touches side dir of square pt.  The
+ * table gives the change in x and y for each direction, in the
+ * order of the directionT values.
  */
 
-static pointT AdjacentPoint(pointT pt, directionT dir)
+static pointT NeighborOf(pointT pt, directionT dir)
 {
-    switch (dir) {
-      case North: pt.y++; break;
-      case East:  pt.x++; break;
-      case South: pt.y--; break;
-      case West:  pt.x--; break;
-    }
-    return (pt);
+    static const int dx[NDirections] = { 0, 1, 0, -1 };
+    static const int dy[NDirections] = { 1, 0, -1, 0 };
+    pointT next;
+
+    next.x = pt.x + dx[dir];
+    next.y = pt.y + dy[dir];
+    return (next);
 }
 
 /*

@@ -20,22 +20,23 @@
 #include "cmdscan.h"
 
 /*
- * Type: commandEntryT
- * -------------------
- * The value stored in the command table for each command.  The
- * function pointer must be inside a structure because ANSI C does
- * not allow a function pointer to be stored as a void *.
+ * Type: cmdRecordT
+ * ----------------
+ * What the package knows about one command: the callback function
+ * that carries it out and a private copy of its help text (NULL
+ * for a command that help does not list).  The command table
+ * stores a pointer to one of these records under each name.
  */
 
 typedef struct {
-    cmdFnT fn;
+    cmdFnT action;
     string helpText;
-} *commandEntryT;
+} *cmdRecordT;
 
 /*
  * Type: cmdScannerCDT
  * -------------------
- * commandTable -- Maps command names to commandEntryT records
+ * commandTable -- Maps command names to cmdRecordT records
  * scanner      -- Scanner positioned after the command name
  * name, line   -- Command name and full text of the current line
  * data         -- The pointer stored by SetCommandData
@@ -84,7 +85,7 @@ void FreeCommandScanner(cmdScannerADT cs)
 
 void DefineCommand(cmdScannerADT cs, string cmd, cmdFnT fn, string helpText)
 {
-    commandEntryT entry;
+    cmdRecordT entry;
     scannerADT scanner;
     string key, token;
     bool ok;
@@ -101,12 +102,12 @@ void DefineCommand(cmdScannerADT cs, string cmd, cmdFnT fn, string helpText)
     key = ConvertToLowerCase(cmd);
     entry = Lookup(cs->commandTable, key);
     if (entry == UNDEFINED) {
-        entry = New(commandEntryT);
+        entry = New(cmdRecordT);
         Enter(cs->commandTable, key, entry);
     } else if (entry->helpText != NULL) {
         FreeBlock(entry->helpText);
     }
-    entry->fn = fn;
+    entry->action = fn;
     entry->helpText = (helpText == NULL) ? NULL : CopyString(helpText);
     FreeBlock(key);
 }
@@ -150,7 +151,7 @@ bool ExecuteCommand(cmdScannerADT cs, string line)
 {
     scannerADT savedScanner;
     string savedName, savedLine, key;
-    commandEntryT entry;
+    cmdRecordT entry;
     bool defined;
 
     savedScanner = cs->scanner;
@@ -167,13 +168,13 @@ bool ExecuteCommand(cmdScannerADT cs, string line)
         entry = Lookup(cs->commandTable, key);
         FreeBlock(key);
         if (entry != UNDEFINED) {
-            entry->fn(cs);
+            entry->action(cs);
         } else {
             defined = FALSE;
             if (cs->undefinedFn != NULL) {
                 cs->undefinedFn(cs);
             } else {
-                printf("Undefined command: %s\n", cs->name);
+                printf("Unknown command: %s\n", cs->name);
             }
         }
         FreeBlock(cs->name);
@@ -228,7 +229,7 @@ void QuitCommand(cmdScannerADT cs)
 void HelpCommand(cmdScannerADT cs)
 {
     iteratorADT iterator;
-    commandEntryT entry;
+    cmdRecordT entry;
     string key;
 
     iterator = NewIterator(cs->commandTable);
@@ -249,7 +250,7 @@ void HelpCommand(cmdScannerADT cs)
 
 static void FreeEntry(string key, void *value, void *clientData)
 {
-    commandEntryT entry = value;
+    cmdRecordT entry = value;
 
     if (entry->helpText != NULL) FreeBlock(entry->helpText);
     FreeBlock(entry);

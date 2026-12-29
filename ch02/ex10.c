@@ -20,7 +20,7 @@
 /* Private function prototypes */
 
 static void FindRange(double array[], int n, double *pMin, double *pMax);
-static int GetRealArray(double array[], int max, double sentinel);
+static int ReadRealList(double array[], int max, double sentinel);
 
 /* Main program */
 
@@ -32,7 +32,7 @@ int main(void)
 
     printf("Enter the elements of the array, one per line.\n");
     printf("Use %d to signal the end of the list.\n", Sentinel);
-    n = GetRealArray(list, MaxElements, Sentinel);
+    n = ReadRealList(list, MaxElements, Sentinel);
     if (n == 0) Error("The array is empty, so it has no range");
     FindRange(list, n, &low, &high);
     printf("The range of values is %g-%g\n", low, high);
@@ -61,25 +61,27 @@ static void FindRange(double array[], int n, double *pMin, double *pMax)
 }
 
 /*
- * Function: GetRealArray
- * Usage: n = GetRealArray(array, max, sentinel);
+ * Function: ReadRealList
+ * Usage: n = ReadRealList(array, max, sentinel);
  * ----------------------------------------------
- * Reads floating-point values into the array until the sentinel
- * appears and returns the number of values stored.
+ * Stores in array the numbers typed by the user, each one asked
+ * for with a " ? " prompt, and stops at the first value equal to
+ * sentinel, which is not stored.  The result is the number of
+ * values stored.  A list longer than max values is an error.
  */
 
-static int GetRealArray(double array[], int max, double sentinel)
+static int ReadRealList(double array[], int max, double sentinel)
 {
-    int n;
-    double value;
+    double item;
+    int count;
 
-    n = 0;
-    while (TRUE) {
+    for (count = 0; ; count++) {
         printf(" ? ");
-        value = GetReal();
-        if (value == sentinel) break;
-        if (n == max) Error("Too many input items for array");
-        array[n++] = value;
+        item = GetReal();
+        if (item == sentinel) return (count);
+        if (count >= max) {
+            Error("The list cannot hold more than %d values", max);
+        }
+        array[count] = item;
     }
-    return (n);
 }

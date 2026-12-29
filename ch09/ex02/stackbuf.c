@@ -15,6 +15,7 @@
  */
 
 #include <stdio.h>
+#include <string.h>
 #include "genlib.h"
 #include "buffer.h"
 
@@ -139,25 +140,23 @@ void DisplayBuffer(bufferADT buffer)
  * Function: ExpandBuffer
  * Usage: ExpandBuffer(buffer);
  * ----------------------------
- * Doubles the size of the array.  The before stack is copied to
- * the beginning of the new array and the after stack to its end,
- * which leaves all the new free space between the two.
+ * Replaces the array with one twice as large.  The before stack
+ * is copied to the beginning of the new array and the after stack
+ * to its end, which leaves all the new free space between the
+ * two.
  */
 
 static void ExpandBuffer(bufferADT buffer)
 {
-    char *array;
-    int i, newSize;
+    char *larger;
+    int room;
 
-    newSize = buffer->size * 2;
-    array = NewArray(newSize, char);
-    for (i = 0; i < buffer->nBefore; i++) {
-        array[i] = buffer->array[i];
-    }
-    for (i = 1; i <= buffer->nAfter; i++) {
-        array[newSize - i] = buffer->array[buffer->size - i];
-    }
+    room = 2 * buffer->size;
+    larger = NewArray(room, char);
+    memcpy(larger, buffer->array, buffer->nBefore);
+    memcpy(larger + room - buffer->nAfter,
+           buffer->array + buffer->size - buffer->nAfter, buffer->nAfter);
     FreeBlock(buffer->array);
-    buffer->array = array;
-    buffer->size = newSize;
+    buffer->array = larger;
+    buffer->size = room;
 }

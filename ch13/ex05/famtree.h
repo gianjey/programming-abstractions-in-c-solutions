@@ -3,7 +3,8 @@
  * ---------------
  * Chapter 13, programming exercise 5.
  *
- * This file is the interface to a simple family-tree package.
+ * This interface lets a client build a family tree one person
+ * at a time and move through it from parent to child and back.
  * The types and the function prototypes follow the interface
  * given in Figure 13-13 of the book; the comments are new.
  */

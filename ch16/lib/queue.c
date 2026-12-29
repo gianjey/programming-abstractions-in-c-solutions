@@ -1,10 +1,21 @@
 /*
  * File: queue.c
  * -------------
- * Implementation of the queue.h interface (including the priority
- * queue extension) as a linked list kept in order of priority.
- * PriorityEnqueue walks the list to find the insertion point and
- * therefore takes O(N) time; Dequeue takes constant time.
+ * Implementation of the queue.h interface, including the priority
+ * queue extension, written for this repository.  The elements are
+ * kept on a linked list in the order in which they will leave the
+ * queue.  The list is a ring of doubly linked cells closed by a
+ * sentinel cell that is part of the queue header: the cell after
+ * the sentinel is the head of the queue, the cell before it is the
+ * last element, and in an empty queue the sentinel points to itself.
+ * With this arrangement no insertion or removal has a special case.
+ *
+ * PriorityEnqueue looks for the insertion point from the end of the
+ * queue toward the head.  An element whose priority number is not
+ * smaller than any other (the usual case with Enqueue, and with the
+ * growing distances of Dijkstra's algorithm) is placed at once; in
+ * general the operation takes O(N) time.  Dequeue takes constant
+ * time.
  */
 
 #include <stdio.h>
@@ -13,35 +24,30 @@
 #include "queue.h"
 
 /*
- * Constant: LowestPriority
- * ------------------------
- * The priority given to elements entered with Enqueue.
+ * Constant: EnqueuePriority
+ * -------------------------
+ * The priority number of the elements entered with Enqueue: the
+ * largest one, so that they leave after all the others.
  */
 
-#define LowestPriority INT_MAX
+#define EnqueuePriority INT_MAX
 
 /*
- * Type: cellT
- * -----------
- * A cell of the list, with the priority of its element.
+ * Type: ringCellT
+ * ---------------
+ * A cell of the ring.  The fields item and rank are not used in the
+ * sentinel.
  */
 
-typedef struct cellT {
-    queueElementT value;
-    int priority;
-    struct cellT *link;
-} cellT;
-
-/*
- * Type: queueCDT
- * --------------
- * The list starts at head; tail points to its last cell, which
- * makes the frequent case of insertion at the end immediate.
- */
+typedef struct ringCellT {
+    struct ringCellT *before, *after;
+    queueElementT item;
+    int rank;
+} ringCellT;
 
 struct queueCDT {
-    cellT *head, *tail;
-    int length;
+    ringCellT sentinel;
+    int size;
 };
 
 /* Exported entries */
@@ -51,80 +57,71 @@ queueADT NewQueue(void)
     queueADT queue;
 
     queue = New(queueADT);
-    queue->head = queue->tail = NULL;
-    queue->length = 0;
+    queue->sentinel.before = queue->sentinel.after = &queue->sentinel;
+    queue->size = 0;
     return (queue);
 }
 
 void FreeQueue(queueADT queue)
 {
-    cellT *cp, *next;
-
-    for (cp = queue->head; cp != NULL; cp = next) {
-        next = cp->link;
-        FreeBlock(cp);
+    while (queue->size > 0) {
+        (void) Dequeue(queue);
     }
     FreeBlock(queue);
 }
 
 void Enqueue(queueADT queue, queueElementT element)
 {
-    PriorityEnqueue(queue, element, LowestPriority);
+    PriorityEnqueue(queue, element, EnqueuePriority);
 }
 
 /*
  * Implementation notes: PriorityEnqueue
  * -------------------------------------
- * The new cell goes after the last cell whose priority number is
- * less than or equal to the new one, which keeps elements of equal
- * priority in first-in/first-out order.
+ * The new element must leave the queue after every element whose
+ * priority number is smaller than or equal to its own; putting it
+ * behind the equal ones keeps them in order of arrival.  The loop
+ * therefore moves back from the end over the cells with a larger
+ * number and links the new cell after the one where it stops, which
+ * is the sentinel if the new element becomes the head.
  */
 
 void PriorityEnqueue(queueADT queue, queueElementT element, int priority)
 {
-    cellT *np, *pp, *cp;
+    ringCellT *cell, *place;
 
-    np = New(cellT *);
-    np->value = element;
-    np->priority = priority;
-    if (queue->tail != NULL && queue->tail->priority <= priority) {
-        pp = queue->tail;
-    } else {
-        pp = NULL;
-        for (cp = queue->head; cp != NULL && cp->priority <= priority;
-             cp = cp->link) {
-            pp = cp;
-        }
+    place = queue->sentinel.before;
+    while (place != &queue->sentinel && place->rank > priority) {
+        place = place->before;
     }
-    if (pp == NULL) {
-        np->link = queue->head;
-        queue->head = np;
-    } else {
-        np->link = pp->link;
-        pp->link = np;
-    }
-    if (np->link == NULL) queue->tail = np;
-    queue->length++;
+    cell = New(ringCellT *);
+    cell->item = element;
+    cell->rank = priority;
+    cell->before = place;
+    cell->after = place->after;
+    place->after->before = cell;
+    place->after = cell;
+    queue->size++;
 }
 
 queueElementT Dequeue(queueADT queue)
 {
-    queueElementT result;
-    cellT *cp;
+    ringCellT *first;
+    queueElementT item;
 
-    cp = queue->head;
-    if (cp == NULL) Error("Dequeue: queue is empty");
-    result = cp->value;
-    queue->head = cp->link;
-    if (queue->head == NULL) queue->tail = NULL;
-    FreeBlock(cp);
-    queue->length--;
-    return (result);
+    if (queue->size == 0) Error("Dequeue: the queue has no elements");
+    first = queue->sentinel.after;
+    item = first->item;
+    queue->sentinel.after = first->after;
+    first->after->before = &queue->sentinel;
+    FreeBlock(first);
+    queue->size--;
+    return (item);
 }
 
 bool QueueIsEmpty(queueADT queue)
 {
-    return (queue->head == NULL);
+    return (queue->size == 0);
 }
 
 bool QueueIsFull(queueADT queue)
@@ -134,18 +131,19 @@ bool QueueIsFull(queueADT queue)
 
 int QueueLength(queueADT queue)
 {
-    return (queue->length);
+    return (queue->size);
 }
 
 queueElementT GetQueueElement(queueADT queue, int index)
 {
-    cellT *cp;
-    int i;
+    ringCellT *cell;
 
-    if (index < 0 || index >= queue->length) {
-        Error("Queue element is out of range");
+    if (index < 0 || index >= queue->size) {
+        Error("GetQueueElement: index %d is outside the queue", index);
     }
-    cp = queue->head;
-    for (i = 0; i < index; i++) cp = cp->link;
-    return (cp->value);
+    cell = queue->sentinel.after;
+    while (index-- > 0) {
+        cell = cell->after;
+    }
+    return (cell->item);
 }

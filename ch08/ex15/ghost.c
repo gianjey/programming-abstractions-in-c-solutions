@@ -333,6 +333,7 @@ static void DisplayLetters(string letters)
 static void ExplainBadPrefix(lexiconADT lexicon, string letters, int len)
 {
     string previous, word;
+    char saved, ch;
 
     printf("No word begins with ");
     DisplayLetters(letters);
@@ -340,9 +341,19 @@ static void ExplainBadPrefix(lexiconADT lexicon, string letters, int len)
     previous = SubString(letters, 0, len - 2);
     word = GetWordFromPrefix(lexicon, previous);
     if (word != NULL && StringLength(word) == len - 1) {
-        /* The shortest word is the old string itself: try to extend it */
+        /*
+         * The word found is the old string itself (a word too short
+         * to end the game): look for a word that is one or more
+         * letters longer by trying each possible next letter.
+         */
         FreeBlock(word);
         word = NULL;
+        saved = letters[len - 1];
+        for (ch = 'a'; ch <= 'z' && word == NULL; ch++) {
+            letters[len - 1] = ch;
+            word = GetWordFromPrefix(lexicon, letters);
+        }
+        letters[len - 1] = saved;
     }
     if (word != NULL) {
         printf("A word that begins with ");

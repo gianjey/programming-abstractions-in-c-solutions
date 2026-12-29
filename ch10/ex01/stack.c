@@ -118,7 +118,7 @@ stackElementT Pop(stackADT stack)
     stackElementT result;
     blockT *bp;
 
-    if (StackIsEmpty(stack)) Error("Pop of an empty stack");
+    if (StackIsEmpty(stack)) Error("Pop: the stack is empty");
     bp = stack->start;
     result = bp->elements[--stack->used];
     stack->depth--;
@@ -163,7 +163,7 @@ stackElementT GetStackElement(stackADT stack, int depth)
     int n;
 
     if (depth < 0 || depth >= stack->depth) {
-        Error("Non-existent stack element");
+        Error("GetStackElement: depth out of range");
     }
     bp = stack->start;
     n = stack->used;

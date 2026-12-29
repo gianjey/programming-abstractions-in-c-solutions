@@ -20,11 +20,6 @@ public class Square extends Rect
 
     public Square(int x0, int y0, int x1, int y1)
     {
-        int side = Math.min(Math.abs(x1 - x0), Math.abs(y1 - y0));
-
-        width = side;
-        height = side;
-        x = (x1 >= x0) ? x0 : x0 - side;
-        y = (y1 >= y0) ? y0 : y0 - side;
+        super(squareBoxFrom(x0, y0, x1, y1));
     }
 }

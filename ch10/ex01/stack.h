@@ -34,7 +34,7 @@ typedef struct stackCDT *stackADT;
  * Function: NewStack
  * Usage: stack = NewStack();
  * --------------------------
- * Allocates and returns an empty stack.
+ * Creates a stack that holds no elements yet.
  */
 
 stackADT NewStack(void);
@@ -72,7 +72,8 @@ stackElementT Pop(stackADT stack);
  * Usage: if (StackIsEmpty(stack)) . . .
  *        if (StackIsFull(stack)) . . .
  * -------------------------------------
- * These functions test whether the stack is empty or full.
+ * StackIsEmpty is TRUE when the stack holds no elements;
+ * StackIsFull is TRUE when it has no room for another one.
  */
 
 bool StackIsEmpty(stackADT stack);

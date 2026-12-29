@@ -3,7 +3,7 @@
  * ------------
  * Chapter 3, programming exercise 8.
  * This file reimplements the strlib function SubString using only
- * functions from the ANSI string.h interface (strlen, strncpy);
+ * functions from the ANSI string.h interface (strlen, strncat);
  * the storage for the result comes from GetBlock in genlib.h, as
  * it does in the library.  strlib.h is deliberately not included.
  * The test program runs a table of calls and checks the results.
@@ -66,26 +66,24 @@ int main(void)
  * between positions p1 and p2, inclusive.  A negative p1 is taken
  * as 0, a p2 past the end as the index of the last character, and
  * if after these adjustments p1 is greater than p2 the result is
- * the empty string.
+ * the empty string.  The function first works out how many
+ * characters the answer has (possibly none), allocates that many
+ * plus one, and appends them to an empty string with strncat,
+ * which also supplies the terminating null character.
  */
 
 string SubString(string s, int p1, int p2)
 {
-    int len;
-    string result;
+    int first, last, count;
+    char *copy;
 
-    if (s == NULL) Error("NULL string passed to SubString");
-    len = strlen(s);
-    if (p1 < 0) p1 = 0;
-    if (p2 > len - 1) p2 = len - 1;
-    if (p1 > p2) {
-        result = GetBlock(1);
-        result[0] = '\0';
-        return (result);
-    }
-    len = p2 - p1 + 1;
-    result = GetBlock(len + 1);
-    strncpy(result, s + p1, len);
-    result[len] = '\0';
-    return (result);
+    if (s == NULL) Error("SubString: the string argument is NULL");
+    last = (int) strlen(s) - 1;
+    if (p2 < last) last = p2;
+    first = (p1 > 0) ? p1 : 0;
+    count = (first <= last) ? last - first + 1 : 0;
+    copy = GetBlock(count + 1);
+    copy[0] = '\0';
+    if (count > 0) strncat(copy, s + first, count);
+    return (copy);
 }

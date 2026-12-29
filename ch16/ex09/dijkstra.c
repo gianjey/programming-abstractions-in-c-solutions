@@ -48,8 +48,13 @@ static symtabADT distances = NULL;
 /* Private function prototypes */
 
 static pathADT FindShortestPath(nodeADT start, nodeADT finish);
+static void ExaminePath(pathADT path, nodeADT node, queueADT waiting);
+static void EnqueueExtensions(pathADT path, nodeADT node, queueADT waiting);
+static pathADT NextPath(queueADT waiting);
+static void ForgetDistances(void);
 static void FixNodeDistance(nodeADT node, int distance);
 static bool IsDistanceFixed(nodeADT node);
+static void TraceIgnoredNode(nodeADT node);
 static void TraceArcs(nodeADT node);
 static void TraceQueue(queueADT queue);
 static void DisplayPath(pathADT path);
@@ -93,77 +98,137 @@ int main(void)
  * start to finish, or NULL if finish cannot be reached.  If the two
  * nodes are the same, the result is the empty path.
  *
- * The function is Dijkstra's algorithm in the formulation of the
- * chapter.  It explores paths in order of increasing total distance,
- * taking them from a priority queue in which the priority of a path
- * is its distance.  The variable node is the end of the path being
- * considered.  The first time a node appears at the end of a
- * dequeued path, that path is the shortest route to it: the distance
- * to the node is fixed, and the path is extended by each arc leaving
- * the node, except those leading to nodes whose distance is already
- * fixed.  A path that ends at a node with a fixed distance is simply
- * dropped.  The search stops when the node is the destination, or
- * fails when the queue runs out of paths.
+ * The function applies Dijkstra's algorithm as the chapter
+ * formulates it, with the functions the chapter names
+ * (PriorityEnqueue, NewExtendedPath, TotalPathDistance,
+ * FixNodeDistance, IsDistanceFixed).  Paths are examined in order of
+ * increasing total distance; the ones still to be examined wait in a
+ * priority queue in which the priority of a path is its distance.
+ * The variable current is the path under examination and here the
+ * node at its end; the search begins with the empty path at start.
+ * Each cycle hands the current path to ExaminePath, which decides
+ * what it contributes, and then takes the shortest waiting path as
+ * the new current one.  The search succeeds when the current path
+ * ends at finish and fails when no path is waiting.
  */
 
 static pathADT FindShortestPath(nodeADT start, nodeADT finish)
 {
-    queueADT queue;
-    pathADT path, newPath;
-    nodeADT node;
+    queueADT waiting;
+    pathADT current;
+    nodeADT here;
+
+    ForgetDistances();
+    waiting = NewQueue();
+    current = NewPath();
+    here = start;
+    while (current != NULL && here != finish) {
+        ExaminePath(current, here, waiting);
+        FreePath(current);
+        current = NextPath(waiting);
+        if (current != NULL) here = EndOfPath(current);
+    }
+    if (current != NULL) {
+        if (!IsDistanceFixed(finish)) {
+            FixNodeDistance(finish, TotalPathDistance(current));
+        }
+        if (traceLevel > 1) TraceQueue(waiting);
+    }
+    while (!QueueIsEmpty(waiting)) {
+        FreePath(Dequeue(waiting));
+    }
+    FreeQueue(waiting);
+    return (current);
+}
+
+/*
+ * Function: ExaminePath
+ * Usage: ExaminePath(path, node, waiting);
+ * ----------------------------------------
+ * Processes a path that has come to the front of the queue; node is
+ * the node at which it ends.  If the distance to the node is already
+ * fixed, a path at least as short was examined earlier and this one
+ * contributes nothing.  Otherwise the path is the shortest route to
+ * the node: its length becomes the fixed distance of the node, and
+ * the path grows by one arc in every possible direction.
+ */
+
+static void ExaminePath(pathADT path, nodeADT node, queueADT waiting)
+{
+    if (IsDistanceFixed(node)) {
+        if (traceLevel > 0) TraceIgnoredNode(node);
+    } else {
+        FixNodeDistance(node, TotalPathDistance(path));
+        if (traceLevel > 0) TraceArcs(node);
+        EnqueueExtensions(path, node, waiting);
+    }
+    if (traceLevel > 1) TraceQueue(waiting);
+}
+
+/*
+ * Function: EnqueueExtensions
+ * Usage: EnqueueExtensions(path, node, waiting);
+ * ----------------------------------------------
+ * Extends the path, which ends at node, by each arc that leaves the
+ * node, and puts the longer paths in the priority queue.  An arc
+ * that leads to a node whose distance is fixed is skipped, because
+ * no shorter route to that node can be found any more.
+ */
+
+static void EnqueueExtensions(pathADT path, nodeADT node, queueADT waiting)
+{
+    pathADT longer;
     arcADT arc;
 
-    if (distances != NULL) FreeSymbolTable(distances);
-    distances = NewSymbolTable();
-    queue = NewQueue();
-    path = NewPath();
-    node = start;
-    while (node != finish) {
-        if (IsDistanceFixed(node)) {
-            if (traceLevel > 0) {
-                printf("  Ignore %s because its distance is known\n",
-                       NodeName(node));
-            }
-        } else {
-            FixNodeDistance(node, TotalPathDistance(path));
-            if (traceLevel > 0) TraceArcs(node);
-            foreach (arc in ArcsFrom(node)) {
-                if (!IsDistanceFixed(EndOfArc(arc))) {
-                    newPath = NewExtendedPath(path, arc);
-                    PriorityEnqueue(queue, newPath,
-                                    TotalPathDistance(newPath));
-                    if (traceLevel > 0) {
-                        printf("  Enqueue the path: ");
-                        DisplayPath(newPath);
-                        printf("\n");
-                    }
-                }
-            }
-        }
-        if (traceLevel > 1) TraceQueue(queue);
-        FreePath(path);
-        if (QueueIsEmpty(queue)) {
-            if (traceLevel > 0) printf("The queue is empty\n");
-            FreeQueue(queue);
-            return (NULL);
-        }
-        path = Dequeue(queue);
-        node = EndOfPath(path);
+    foreach (arc in ArcsFrom(node)) {
+        if (IsDistanceFixed(EndOfArc(arc))) continue;
+        longer = NewExtendedPath(path, arc);
+        PriorityEnqueue(waiting, longer, TotalPathDistance(longer));
         if (traceLevel > 0) {
-            printf("Dequeue the shortest path: ");
-            DisplayPath(path);
+            printf("  Enqueue the path: ");
+            DisplayPath(longer);
             printf("\n");
         }
     }
-    if (!IsDistanceFixed(node)) {
-        FixNodeDistance(node, TotalPathDistance(path));
+}
+
+/*
+ * Function: NextPath
+ * Usage: path = NextPath(waiting);
+ * --------------------------------
+ * Removes and returns the shortest path in the priority queue, or
+ * returns NULL if the queue is empty.
+ */
+
+static pathADT NextPath(queueADT waiting)
+{
+    pathADT path;
+
+    if (QueueIsEmpty(waiting)) {
+        if (traceLevel > 0) printf("The queue is empty\n");
+        return (NULL);
     }
-    if (traceLevel > 1) TraceQueue(queue);
-    while (!QueueIsEmpty(queue)) {
-        FreePath(Dequeue(queue));
+    path = Dequeue(waiting);
+    if (traceLevel > 0) {
+        printf("Dequeue the shortest path: ");
+        DisplayPath(path);
+        printf("\n");
     }
-    FreeQueue(queue);
     return (path);
+}
+
+/*
+ * Function: ForgetDistances
+ * Usage: ForgetDistances();
+ * -------------------------
+ * Prepares a new search by discarding the distances fixed by the
+ * previous one.
+ */
+
+static void ForgetDistances(void)
+{
+    if (distances != NULL) FreeSymbolTable(distances);
+    distances = NewSymbolTable();
 }
 
 /*
@@ -175,7 +240,7 @@ static pathADT FindShortestPath(nodeADT start, nodeADT finish)
  * to the node is now known; IsDistanceFixed returns TRUE if that has
  * happened.  The data field of a node holds its name, so the
  * distances are kept in a separate symbol table indexed by name,
- * which FindShortestPath empties at the beginning of each search.
+ * which ForgetDistances empties at the beginning of each search.
  */
 
 static void FixNodeDistance(nodeADT node, int distance)
@@ -218,11 +283,21 @@ static void TraceArcs(nodeADT node)
     }
     printf(")\n");
     foreach (arc in ArcsFrom(node)) {
-        if (IsDistanceFixed(EndOfArc(arc))) {
-            printf("  Ignore %s because its distance is known\n",
-                   NodeName(EndOfArc(arc)));
-        }
+        if (IsDistanceFixed(EndOfArc(arc))) TraceIgnoredNode(EndOfArc(arc));
     }
+}
+
+/*
+ * Function: TraceIgnoredNode
+ * Usage: TraceIgnoredNode(node);
+ * ------------------------------
+ * Displays the line of the trace for a node that is passed over
+ * because its distance has already been fixed.
+ */
+
+static void TraceIgnoredNode(nodeADT node)
+{
+    printf("  Ignore %s because its distance is known\n", NodeName(node));
 }
 
 /*

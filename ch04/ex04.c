@@ -2,8 +2,11 @@
  * File: ex04.c
  * ------------
  * Chapter 4, programming exercise 4.
- * This program lists the first terms of the Fibonacci sequence
- * using an iterative implementation of the function Fib.
+ * The exercise asks for an iterative version of the function Fib.
+ * To make the result easy to compare with the recursive version,
+ * the test program prints a table in the same format as the sample
+ * run of the book's Fibonacci program; the code that produces it is
+ * written for this repository.
  */
 
 #include <stdio.h>
@@ -12,30 +15,48 @@
 /*
  * Constants
  * ---------
- * MinIndex -- Index of the first term to display
- * MaxIndex -- Index of the last term to display
+ * LastTerm   -- Index of the last term in the table (the first is 0)
+ * LabelWidth -- Columns taken by the label "Fib(n)" of each line
  */
 
-#define MinIndex  0
-#define MaxIndex 20
+#define LastTerm   20
+#define LabelWidth  7
 
 /* Private function prototypes */
 
 static int Fib(int n);
+static void ShowTerm(int index, int value);
 
 /* Main program */
 
 int main(void)
 {
-    int i;
+    int index;
 
     printf("This program lists the Fibonacci sequence.\n");
-    for (i = MinIndex; i <= MaxIndex; i++) {
-        printf("Fib(%d)", i);
-        if (i < 10) printf(" ");
-        printf(" = %4d\n", Fib(i));
+    index = 0;
+    while (index <= LastTerm) {
+        ShowTerm(index, Fib(index));
+        index++;
     }
     return 0;
+}
+
+/*
+ * Function: ShowTerm
+ * Usage: ShowTerm(index, value);
+ * ------------------------------
+ * Displays one line of the table: the label "Fib(index)", padded
+ * on the right to LabelWidth columns so that the equal signs of
+ * one-digit and two-digit indices line up, followed by the value.
+ */
+
+static void ShowTerm(int index, int value)
+{
+    char label[32];
+
+    sprintf(label, "Fib(%d)", index);
+    printf("%-*s = %4d\n", LabelWidth, label, value);
 }
 
 /*

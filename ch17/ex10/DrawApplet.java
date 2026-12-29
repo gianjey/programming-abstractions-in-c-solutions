@@ -15,9 +15,15 @@
  * the current shape; it comes to the top.  Fill and Delete act
  * on the current shape; Reset removes everything.
  *
- * The design follows the DrawApplet class presented in the book:
- * this class holds the interactors and leaves all the painting
- * to a separate DrawCanvas.  The code is written from scratch.
+ * As in the book, the class holds the interactors (the same
+ * Reset button and the same two menus, with the same entries,
+ * plus what the exercise adds) and leaves all the painting to
+ * a separate DrawCanvas.  The implementation is this
+ * repository's own and is driven by data: the colors and the
+ * tools are listed in the constant arrays ColorNames, Colors
+ * and ToolNames, from which the menus are built, and every
+ * interactor is given, when it is created, the piece of code
+ * that it runs.
  *
  * Differences from the Java of the book, which no longer works
  * on current systems:
@@ -28,12 +34,11 @@
  *    panel in a Frame.
  *
  *  - The action method, through which a 1997 applet was told
- *    about its interactors, has been replaced in the Java
- *    library by listeners.  This class registers itself as the
- *    listener of its buttons and menus; actionPerformed and
- *    itemStateChanged both pass the interactor concerned to the
- *    method interactorUsed, which is what the body of action
- *    would have been.
+ *    about all its interactors, has been replaced in the Java
+ *    library by listeners.  Here each button and each menu has
+ *    a listener of its own, which calls one method of the
+ *    canvas or of this class, so there is no method that has to
+ *    find out which interactor was used.
  */
 
 import java.awt.BorderLayout;
@@ -42,170 +47,128 @@ import java.awt.Choice;
 import java.awt.Color;
 import java.awt.Frame;
 import java.awt.Panel;
-import java.awt.event.ActionEvent;
-import java.awt.event.ActionListener;
-import java.awt.event.ItemEvent;
-import java.awt.event.ItemListener;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
-import java.util.Hashtable;
 
 public class DrawApplet extends Panel
-    implements ActionListener, ItemListener
 {
     private static final long serialVersionUID = 1L;
 
-    private Panel controls;             /* Strip holding the interactors */
-    private Button resetButton;         /* Button to reset the display   */
-    private Button fillButton;          /* Button to fill current shape  */
-    private Button deleteButton;        /* Button to delete it           */
-    private Hashtable<String, Color> colorTable;  /* Names to colors     */
-    private Choice colorChoice;         /* Menu of color choices         */
-    private Choice toolChoice;          /* Menu of drawing tools         */
-    private DrawCanvas canvas;          /* Surface used for drawing      */
+    /*
+     * Constants: ColorNames, Colors, ToolNames
+     * ----------------------------------------
+     * The entries of the two menus, in the order in which they
+     * are shown; the first of each is the initial selection.
+     * Colors[i] is the color called ColorNames[i].  The name of
+     * a tool is the name of the class of shape that it draws,
+     * and is passed as it is to the canvas.
+     */
+
+    private static final String[] ColorNames = {
+        "Black", "Red", "Green", "Blue",
+        "Cyan", "Magenta", "Yellow", "White"
+    };
+
+    private static final Color[] Colors = {
+        Color.black, Color.red, Color.green, Color.blue,
+        Color.cyan, Color.magenta, Color.yellow, Color.white
+    };
+
+    private static final String[] ToolNames = {
+        "Rect", "Square", "Oval", "Circle", "Line"
+    };
+
+    private DrawCanvas canvas;      /* Surface used for drawing      */
+    private Choice colorMenu;       /* Shows the names of the colors */
+    private Choice toolMenu;        /* Shows the names of the tools  */
 
     /*
      * Public method: init
      * -------------------
-     * Creates the interactors and the canvas.  The interactors
+     * Creates the canvas and the interactors.  The interactors
      * go in a strip along the top; the canvas takes the rest of
-     * the window.
+     * the window.  At the end the canvas is told the color and
+     * the tool that the menus show.
      */
 
     public void init()
     {
+        canvas = new DrawCanvas();
+        canvas.init();
         setLayout(new BorderLayout());
-        controls = new Panel();
-        add(controls, BorderLayout.NORTH);
-        initButtons();
-        initColorChoice();
-        initToolChoice();
-        initCanvas();
+        add(makeControlStrip(), BorderLayout.NORTH);
+        add(canvas, BorderLayout.CENTER);
+        colorPicked();
+        toolPicked();
     }
 
     /*
-     * Public methods: actionPerformed, itemStateChanged
-     * -------------------------------------------------
-     * Called by the system when the user clicks a button or
-     * selects an item in a menu.
+     * Private method: makeControlStrip
+     * --------------------------------
+     * Returns a panel that holds, from left to right, the three
+     * buttons, the menu of colors and the menu of tools.  The
+     * canvas must already exist, because the interactors refer
+     * to it.
      */
 
-    public void actionPerformed(ActionEvent e)
+    private Panel makeControlStrip()
     {
-        interactorUsed(e.getSource());
-    }
+        Panel strip = new Panel();
 
-    public void itemStateChanged(ItemEvent e)
-    {
-        interactorUsed(e.getSource());
+        strip.add(makeButton("Reset", canvas::reset));
+        strip.add(makeButton("Fill", canvas::fillCurrentShape));
+        strip.add(makeButton("Delete", canvas::deleteCurrentShape));
+        colorMenu = makeMenu(ColorNames, this::colorPicked);
+        strip.add(colorMenu);
+        toolMenu = makeMenu(ToolNames, this::toolPicked);
+        strip.add(toolMenu);
+        return (strip);
     }
 
     /*
-     * Private method: interactorUsed
-     * ------------------------------
-     * Responds to the use of the interactor given as argument by
-     * calling the corresponding method of the canvas.
+     * Private methods: makeButton, makeMenu
+     * Usage: button = makeButton(label, response);
+     *        menu = makeMenu(entries, response);
+     * -------------------------------------------
+     * Create a button with the given label, or a menu with the
+     * given entries.  The response is run every time the user
+     * clicks the button, or selects an entry of the menu.
      */
 
-    private void interactorUsed(Object target)
-    {
-        if (target == resetButton) {
-            canvas.reset();
-        } else if (target == fillButton) {
-            canvas.fillCurrentShape();
-        } else if (target == deleteButton) {
-            canvas.deleteCurrentShape();
-        } else if (target == colorChoice) {
-            canvas.setColor(colorTable.get(colorChoice.getSelectedItem()));
-        } else if (target == toolChoice) {
-            canvas.setTool(toolChoice.getSelectedItem());
-        }
-    }
-
-    /*
-     * Private methods: initButtons, addButton
-     * ---------------------------------------
-     * Create the three buttons.
-     */
-
-    private void initButtons()
-    {
-        resetButton = addButton("Reset");
-        fillButton = addButton("Fill");
-        deleteButton = addButton("Delete");
-    }
-
-    private Button addButton(String label)
+    private Button makeButton(String label, Runnable response)
     {
         Button button = new Button(label);
 
-        button.addActionListener(this);
-        controls.add(button);
+        button.addActionListener(event -> response.run());
         return (button);
     }
 
-    /*
-     * Private methods: initColorChoice, addColorChoice
-     * ------------------------------------------------
-     * Create the color menu together with the table that maps
-     * each color name to the Color object.
-     */
-
-    private void initColorChoice()
+    private Choice makeMenu(String[] entries, Runnable response)
     {
-        colorTable = new Hashtable<String, Color>();
-        colorChoice = new Choice();
-        addColorChoice("Black", Color.black);
-        addColorChoice("Red", Color.red);
-        addColorChoice("Green", Color.green);
-        addColorChoice("Blue", Color.blue);
-        addColorChoice("Cyan", Color.cyan);
-        addColorChoice("Magenta", Color.magenta);
-        addColorChoice("Yellow", Color.yellow);
-        addColorChoice("White", Color.white);
-        colorChoice.addItemListener(this);
-        controls.add(colorChoice);
-    }
+        Choice menu = new Choice();
 
-    private void addColorChoice(String name, Color color)
-    {
-        colorTable.put(name, color);
-        colorChoice.add(name);
+        for (String entry : entries) {
+            menu.add(entry);
+        }
+        menu.addItemListener(event -> response.run());
+        return (menu);
     }
 
     /*
-     * Private method: initToolChoice
-     * ------------------------------
-     * Creates the menu of tools, one for each concrete class of
-     * shape; the names are those of the classes.
+     * Private methods: colorPicked, toolPicked
+     * ----------------------------------------
+     * Pass on to the canvas the selection shown by the menu of
+     * colors and by the menu of tools.
      */
 
-    private void initToolChoice()
+    private void colorPicked()
     {
-        toolChoice = new Choice();
-        toolChoice.add("Rect");
-        toolChoice.add("Square");
-        toolChoice.add("Oval");
-        toolChoice.add("Circle");
-        toolChoice.add("Line");
-        toolChoice.addItemListener(this);
-        controls.add(toolChoice);
+        canvas.setColor(Colors[colorMenu.getSelectedIndex()]);
     }
 
-    /*
-     * Private method: initCanvas
-     * --------------------------
-     * Creates the drawing canvas and brings its color and tool
-     * in line with what the menus show.
-     */
-
-    private void initCanvas()
+    private void toolPicked()
     {
-        canvas = new DrawCanvas();
-        canvas.init();
-        canvas.setColor(colorTable.get(colorChoice.getSelectedItem()));
-        canvas.setTool(toolChoice.getSelectedItem());
-        add(canvas, BorderLayout.CENTER);
+        canvas.setTool(toolMenu.getSelectedItem());
     }
 
     /*

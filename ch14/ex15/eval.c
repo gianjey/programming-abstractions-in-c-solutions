@@ -1,8 +1,10 @@
 /*
  * File: eval.c
  * ------------
- * Exercise 14.15: this file implements the eval.h interface of this
- * folder: the evaluator of expressions stored as s-expressions.
+ * Exercise 14.15: evaluator behind the eval.h interface of this
+ * folder, for expressions stored as s-expressions.  It is
+ * ../common/eval.c changed to take its operands from lists of the
+ * form (op lhs rhs) instead of expression trees.
  */
 
 #include <stdio.h>
@@ -13,127 +15,221 @@
 #include "symtab.h"
 
 /*
- * Private variable: variableTable
- * -------------------------------
- * This table maps each variable name to a pointer to its value.
+ * Type: variableT
+ * ---------------
+ * The storage of one variable.  The symbol table maps the name of
+ * a variable to a pointer to this record; the record is allocated
+ * when the variable is set for the first time and updated in place
+ * afterwards.
  */
 
-static symtabADT variableTable = NULL;
+typedef struct {
+    int current;
+} variableT;
+
+/*
+ * Type: arithmeticT
+ * -----------------
+ * One line of the table of arithmetic operators: the character of
+ * the operator and the function that applies it to the values of
+ * its two operands.
+ */
+
+typedef struct {
+    char symbol;
+    int (*apply)(int left, int right);
+} arithmeticT;
 
 /* Private function prototypes */
 
-static int EvalCompound(sexpADT exp);
-static sexpADT Operand(sexpADT exp, int n);
+static int Add(int left, int right);
+static int Subtract(int left, int right);
+static int Multiply(int left, int right);
+static int Divide(int left, int right);
+static int Assign(sexpADT target, sexpADT source);
+static int Combine(char symbol, int left, int right);
+static string OperatorName(sexpADT list);
+static sexpADT Element(sexpADT list, int n);
+
+/* Private data */
+
+static symtabADT variables = NULL;
+
+static const arithmeticT arithmeticTable[] = {
+    { '+', Add },
+    { '-', Subtract },
+    { '*', Multiply },
+    { '/', Divide }
+};
+
+#define NArithmetic \
+    ((int) (sizeof arithmeticTable / sizeof arithmeticTable[0]))
 
 /* Exported entries */
 
 /*
  * Implementation notes: EvalExp
  * -----------------------------
- * The type of the s-expression plays the role that the type of
- * the node had in the expression trees: a number is a constant,
- * an atom is a variable and a list is an operator applied to its
- * operands.
+ * The type of the s-expression says what the expression is: a
+ * number is a constant, an atom is a variable and a list is an
+ * operator followed by its two operands.  A constant and a
+ * variable have their value at hand.  For an operator there are
+ * two cases.  The assignment evaluates only its right side,
+ * because the left side is the name to store into (see Assign).
+ * Every other operator has its left operand evaluated first, then
+ * its right operand, and the two values are given to the function
+ * of the operator (see Combine).
  */
 
 int EvalExp(sexpADT exp)
 {
-    switch (SexpType(exp)) {
-      case NumberType:
-        return (SexpToNumber(exp));
-      case AtomType:
-        return (GetIdentifierValue(AtomToString(exp)));
-      case DtprType:
-        return (EvalCompound(exp));
-      case NilType:
-        break;
-    }
-    Error("Illegal expression");
-    return (0);
+    sexpTypeT kind;
+    string op;
+    int left, right;
+
+    kind = SexpType(exp);
+    if (kind == NumberType) return (SexpToNumber(exp));
+    if (kind == AtomType) return (GetIdentifierValue(AtomToString(exp)));
+    if (kind != DtprType) Error("Illegal expression");
+    op = OperatorName(exp);
+    if (op[0] == '=') return (Assign(Element(exp, 1), Element(exp, 2)));
+    left = EvalExp(Element(exp, 1));
+    right = EvalExp(Element(exp, 2));
+    return (Combine(op[0], left, right));
 }
 
 void InitVariableTable(void)
 {
-    variableTable = NewSymbolTable();
+    variables = NewSymbolTable();
 }
 
 int GetIdentifierValue(string name)
 {
-    int *ip;
+    variableT *var;
 
-    ip = Lookup(variableTable, name);
-    if (ip == UNDEFINED) Error("%s is undefined", name);
-    return (*ip);
+    var = Lookup(variables, name);
+    if (var == UNDEFINED) Error("The variable %s has no value", name);
+    return (var->current);
 }
 
 void SetIdentifierValue(string name, int value)
 {
-    int *ip;
+    variableT *var;
 
-    ip = New(int *);
-    *ip = value;
-    Enter(variableTable, name, ip);
+    var = Lookup(variables, name);
+    if (var == UNDEFINED) {
+        var = New(variableT *);
+        Enter(variables, name, var);
+    }
+    var->current = value;
 }
 
 /* Private functions */
 
 /*
- * Function: EvalCompound
- * Usage: n = EvalCompound(exp);
- * -----------------------------
- * This function evaluates a list of the form (op lhs rhs).  The
- * assignment is a special case because its first operand is the
- * name to store into and must not be evaluated.
+ * Functions: Add, Subtract, Multiply, Divide
+ * ------------------------------------------
+ * The functions of the arithmetic operators.
  */
 
-static int EvalCompound(sexpADT exp)
+static int Add(int left, int right)
 {
-    string op;
-    int lhs, rhs;
+    return (left + right);
+}
 
-    if (SexpType(Car(exp)) != AtomType
-        || StringLength(AtomToString(Car(exp))) != 1) {
-        Error("Illegal operator");
+static int Subtract(int left, int right)
+{
+    return (left - right);
+}
+
+static int Multiply(int left, int right)
+{
+    return (left * right);
+}
+
+static int Divide(int left, int right)
+{
+    if (right == 0) Error("Division by zero");
+    return (left / right);
+}
+
+/*
+ * Function: Assign
+ * Usage: value = Assign(target, source);
+ * --------------------------------------
+ * This function evaluates the expression source, stores its value
+ * in the variable named by the expression target, which must be an
+ * atom, and returns the value.  The target is checked before
+ * the source is evaluated.
+ */
+
+static int Assign(sexpADT target, sexpADT source)
+{
+    int value;
+
+    if (SexpType(target) != AtomType) {
+        Error("The left side of = must be a variable");
     }
-    op = AtomToString(Car(exp));
-    if (op[0] == '=') {
-        if (SexpType(Operand(exp, 1)) != AtomType) {
-            Error("The left side of = must be a variable");
+    value = EvalExp(source);
+    SetIdentifierValue(AtomToString(target), value);
+    return (value);
+}
+
+/*
+ * Function: Combine
+ * Usage: value = Combine(symbol, left, right);
+ * --------------------------------------------
+ * This function applies the arithmetic operator symbol to the
+ * values left and right, using the function found in the table.
+ */
+
+static int Combine(char symbol, int left, int right)
+{
+    int i;
+
+    for (i = 0; i < NArithmetic; i++) {
+        if (arithmeticTable[i].symbol == symbol) {
+            return (arithmeticTable[i].apply(left, right));
         }
-        rhs = EvalExp(Operand(exp, 2));
-        SetIdentifierValue(AtomToString(Operand(exp, 1)), rhs);
-        return (rhs);
     }
-    lhs = EvalExp(Operand(exp, 1));
-    rhs = EvalExp(Operand(exp, 2));
-    switch (op[0]) {
-      case '+': return (lhs + rhs);
-      case '-': return (lhs - rhs);
-      case '*': return (lhs * rhs);
-      case '/':
-        if (rhs == 0) Error("Division by zero");
-        return (lhs / rhs);
-      default:
-        Error("Illegal operator %s", op);
-    }
+    Error("The operator %c cannot be evaluated", symbol);
     return (0);
 }
 
 /*
- * Function: Operand
- * Usage: sx = Operand(exp, n);
- * ----------------------------
- * This function returns element number n of the list exp, where
- * element 0 is the operator, 1 the left operand and 2 the right
- * operand.  It calls Error if the list is too short.
+ * Function: OperatorName
+ * Usage: op = OperatorName(list);
+ * -------------------------------
+ * This function returns the name of the operator that begins the
+ * list, which must be an atom with a name of one character.
  */
 
-static sexpADT Operand(sexpADT exp, int n)
+static string OperatorName(sexpADT list)
 {
-    int i;
+    sexpADT head;
 
-    for (i = 0; i < n; i++) {
-        exp = Cdr(exp);
+    head = Car(list);
+    if (SexpType(head) != AtomType || StringLength(AtomToString(head)) != 1) {
+        Error("Illegal operator");
     }
-    return (Car(exp));
+    return (AtomToString(head));
+}
+
+/*
+ * Function: Element
+ * Usage: sx = Element(list, n);
+ * -----------------------------
+ * This function returns element number n of the list, counting
+ * from 0: element 0 is the operator, 1 the left operand and 2 the
+ * right operand.  A list that is too short is reported by Cdr or
+ * Car as an error.
+ */
+
+static sexpADT Element(sexpADT list, int n)
+{
+    while (n > 0) {
+        list = Cdr(list);
+        n--;
+    }
+    return (Car(list));
 }

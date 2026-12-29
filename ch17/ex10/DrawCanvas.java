@@ -8,10 +8,16 @@
  * of a figure and releasing it at the opposite corner creates
  * a shape made with the current tool in the current color.
  *
- * The design follows the DrawCanvas class presented in the book
- * (a vector of shapes, the methods paint, mouseDown, mouseUp,
- * reset, setColor and setTool); the code is written from
- * scratch.  Exercise 10 adds the following:
+ * The class has the role and the public methods of the
+ * DrawCanvas of the book (paint, mouseDown, mouseUp, reset,
+ * setColor and setTool) and, like it, keeps the shapes in a
+ * vector called shapes, because the exercise is stated in
+ * terms of that vector.  The implementation is this
+ * repository's own.  In particular the tools are not told
+ * apart by comparing names one after the other: a table maps
+ * the name of each tool to the constructor of its class, so
+ * that adding a kind of shape takes one more entry in the
+ * table.  Exercise 10 adds the following:
  *
  *  - the Line tool;
  *  - selection: a click, that is, a release at the very point
@@ -35,17 +41,50 @@
 import java.awt.Canvas;
 import java.awt.Color;
 import java.awt.Graphics;
+import java.awt.Point;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseListener;
+import java.util.Hashtable;
 import java.util.Vector;
 
 public class DrawCanvas extends Canvas implements MouseListener
 {
     private static final long serialVersionUID = 1L;
 
-    private int xDown, yDown;       /* Point where the mouse went down  */
-    private Color currentColor;     /* Currently selected color         */
-    private String currentTool;     /* Name of currently selected tool  */
+    /*
+     * Interface: ShapeMaker
+     * ---------------------
+     * What a tool is to the canvas: something that makes a shape
+     * out of the two points of a mouse gesture.  The constructor
+     * of every concrete Shape class fits this description.
+     */
+
+    private interface ShapeMaker
+    {
+        Shape make(int x0, int y0, int x1, int y1);
+    }
+
+    /*
+     * Constant table: Tools
+     * ---------------------
+     * Maps the name of each tool, as it appears in the menu of
+     * the program, to the constructor of the class of that name.
+     */
+
+    private static final Hashtable<String, ShapeMaker> Tools =
+        new Hashtable<String, ShapeMaker>();
+
+    static {
+        Tools.put("Rect", Rect::new);
+        Tools.put("Square", Square::new);
+        Tools.put("Oval", Oval::new);
+        Tools.put("Circle", Circle::new);
+        Tools.put("Line", Line::new);
+    }
+
+    private final Point pressedAt;  /* Where the button last went down  */
+    private Color drawingColor;     /* Color given to new shapes        */
+    private String toolName;        /* Key of the selected tool         */
     private Vector<Shape> shapes;   /* Shapes on the screen, bottom up  */
 
     /*
@@ -58,9 +97,10 @@ public class DrawCanvas extends Canvas implements MouseListener
 
     public DrawCanvas()
     {
+        pressedAt = new Point(0, 0);
+        drawingColor = Color.black;
+        toolName = "Rect";
         shapes = new Vector<Shape>();
-        currentColor = Color.black;
-        currentTool = "Rect";
     }
 
     /*
@@ -87,8 +127,8 @@ public class DrawCanvas extends Canvas implements MouseListener
 
     public void paint(Graphics g)
     {
-        for (int i = 0; i < shapes.size(); i++) {
-            shapes.elementAt(i).draw(g);
+        for (Shape shape : shapes) {
+            shape.draw(g);
         }
     }
 
@@ -99,25 +139,24 @@ public class DrawCanvas extends Canvas implements MouseListener
      * ----------------------------------
      * The mouseDown method records where the button was pressed.
      * The mouseUp method then distinguishes two cases.  If the
+     * button comes up where it went down, the gesture is a
+     * click, which selects the shape under the mouse.  If the
      * mouse has moved, the two points are opposite corners of a
      * new shape, which is added at the end of the vector and so
-     * becomes the current shape.  If the button comes up where
-     * it went down, the gesture is a click, which selects the
-     * shape under the mouse.
+     * becomes the current shape.
      */
 
     public void mouseDown(int x, int y)
     {
-        xDown = x;
-        yDown = y;
+        pressedAt.setLocation(x, y);
     }
 
-    public void mouseUp(int xUp, int yUp)
+    public void mouseUp(int x, int y)
     {
-        if (xDown != xUp || yDown != yUp) {
-            shapes.addElement(createShape(xDown, yDown, xUp, yUp));
+        if (isPressPoint(x, y)) {
+            selectShape(x, y);
         } else {
-            selectShape(xUp, yUp);
+            shapes.addElement(shapeStretchedTo(x, y));
         }
         repaint();
     }
@@ -136,18 +175,18 @@ public class DrawCanvas extends Canvas implements MouseListener
 
     public void reset()
     {
-        shapes.removeAllElements();
+        shapes.clear();
         repaint();
     }
 
     public void setColor(Color color)
     {
-        currentColor = color;
+        drawingColor = color;
     }
 
     public void setTool(String tool)
     {
-        currentTool = tool;
+        toolName = tool;
     }
 
     /*
@@ -166,7 +205,7 @@ public class DrawCanvas extends Canvas implements MouseListener
     public void fillCurrentShape()
     {
         if (!shapes.isEmpty()) {
-            shapes.lastElement().fill(currentColor);
+            shapes.lastElement().fill(drawingColor);
             repaint();
         }
     }
@@ -196,6 +235,19 @@ public class DrawCanvas extends Canvas implements MouseListener
     }
 
     /*
+     * Private method: isPressPoint
+     * Usage: if (isPressPoint(x, y)) . . .
+     * ------------------------------------
+     * Tells whether (x, y) is the point where the button went
+     * down, which means that the mouse has not moved since.
+     */
+
+    private boolean isPressPoint(int x, int y)
+    {
+        return (pressedAt.x == x && pressedAt.y == y);
+    }
+
+    /*
      * Private method: selectShape
      * Usage: selectShape(x, y);
      * -------------------------
@@ -210,42 +262,36 @@ public class DrawCanvas extends Canvas implements MouseListener
 
     private void selectShape(int x, int y)
     {
-        for (int i = shapes.size() - 1; i >= 0; i--) {
-            Shape shape = shapes.elementAt(i);
-            if (shape.inside(x, y)) {
-                shapes.removeElementAt(i);
-                shapes.addElement(shape);
-                return;
-            }
+        int index = shapes.size() - 1;
+
+        while (index >= 0 && !shapes.elementAt(index).inside(x, y)) {
+            index--;
+        }
+        if (index >= 0) {
+            shapes.addElement(shapes.remove(index));
         }
     }
 
     /*
-     * Private method: createShape
-     * Usage: shape = createShape(x0, y0, x1, y1);
-     * -------------------------------------------
-     * Creates a shape of the kind named by the current tool, in
-     * the current color, from the two points of a mouse gesture.
+     * Private method: shapeStretchedTo
+     * Usage: shape = shapeStretchedTo(x, y);
+     * --------------------------------------
+     * Creates the shape that the gesture in progress describes
+     * when the mouse is at (x, y): it is of the kind named by
+     * the current tool, in the current color, and goes from the
+     * point where the button went down to (x, y).
      */
 
-    private Shape createShape(int x0, int y0, int x1, int y1)
+    private Shape shapeStretchedTo(int x, int y)
     {
+        ShapeMaker tool = Tools.get(toolName);
         Shape shape;
 
-        if (currentTool.equals("Rect")) {
-            shape = new Rect(x0, y0, x1, y1);
-        } else if (currentTool.equals("Square")) {
-            shape = new Square(x0, y0, x1, y1);
-        } else if (currentTool.equals("Oval")) {
-            shape = new Oval(x0, y0, x1, y1);
-        } else if (currentTool.equals("Circle")) {
-            shape = new Circle(x0, y0, x1, y1);
-        } else if (currentTool.equals("Line")) {
-            shape = new Line(x0, y0, x1, y1);
-        } else {
-            throw new IllegalStateException("Unknown tool " + currentTool);
+        if (tool == null) {
+            throw new IllegalStateException("Unknown tool " + toolName);
         }
-        shape.setColor(currentColor);
+        shape = tool.make(pressedAt.x, pressedAt.y, x, y);
+        shape.setColor(drawingColor);
         return (shape);
     }
 

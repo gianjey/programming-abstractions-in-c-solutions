@@ -8,7 +8,7 @@
  * components return sets, so that clients iterate with foreach.
  *
  * Three implementations of this interface exist in this chapter
- * folder: lib/graph.c (layered on sets, as in the chapter),
+ * folder: lib/graph.c (layered on the set package),
  * ex13/graph.c (adjacency lists, exercise 13) and ex14/graph.c
  * (adjacency lists plus iterators for graphs and nodes, exercise 14).
  * In all three, the sets returned by the interface are ordered by
@@ -103,7 +103,8 @@ setADT ArcsTo(nodeADT node);
 /*
  * Functions: StartOfArc, EndOfArc
  * -------------------------------
- * These functions return the nodes at the two ends of an arc.
+ * StartOfArc returns the node an arc leaves; EndOfArc returns the
+ * node it leads to.
  */
 
 nodeADT StartOfArc(arcADT arc);

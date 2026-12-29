@@ -1,363 +1,410 @@
 /*
  * File: bst.c
  * -----------
- * This file implements the bst.h interface.  The tree is kept
- * balanced with the AVL strategy described in Chapter 13, so
- * that the operations run in logarithmic time even when the
- * keys arrive in sorted order, which is what happens when the
- * set package copies one set into another.
+ * This file implements the bst.h interface.  The code was
+ * written for this repository; only the interface is the one of
+ * the book.  The tree is a height-balanced (AVL) tree, so that
+ * the operations stay logarithmic even when the keys arrive in
+ * sorted order, which is exactly what happens when the set
+ * package copies one set into another.
+ *
+ * A node is one block of memory.  The client's data comes
+ * first, so that the address of the node is also the address of
+ * its key; the bookkeeping of the package (linkT) is placed
+ * after it, at a distance that is the same for all the nodes of
+ * a tree.
  */
 
 #include <stdio.h>
+#include <stddef.h>
 #include "genlib.h"
 #include "cmpfn.h"
 #include "bst.h"
 
 /*
- * Type: bstDataT
- * --------------
- * This record holds the fields the package needs in every node.
- * It is stored after the client's part of the node, at the
- * offset recorded in the tree.
+ * Constants: Smaller, Larger
+ * --------------------------
+ * These are the indices of the two subtrees of a node: the one
+ * with the keys that come before the key of the node and the
+ * one with the keys that come after it.  Because they are
+ * numbers, "the other side" of side is simply 1 - side, and one
+ * function can serve for both mirror-image cases of an
+ * operation.
+ */
+
+#define Smaller 0
+#define Larger 1
+
+/*
+ * Type: linkT
+ * -----------
+ * This is the part of a node that belongs to the package: the
+ * two subtrees and the number of levels of the subtree rooted
+ * at the node (1 for a leaf).
  */
 
 typedef struct {
-    void *left, *right;
-    int height;
-} bstDataT;
+    void *kid[2];
+    int levels;
+} linkT;
 
 /*
  * Type: bstCDT
  * ------------
- * This is the concrete type of a tree.  The field userSize is
- * the size of the client's part of a node, rounded up so that
- * the bstDataT that follows it is correctly aligned.
+ * This is the concrete type of a tree.  The field linkOffset is
+ * the distance in bytes from the beginning of a node to its
+ * linkT; it is the size of the client's data rounded up to a
+ * multiple of the pointer size, which keeps the linkT aligned.
  */
 
 struct bstCDT {
-    void *root;
-    int userSize, totalSize;
-    cmpFnT cmpFn;
-    nodeInitFnT nodeInitFn;
+    void *top;
+    size_t linkOffset;
+    cmpFnT order;
+    nodeInitFnT fill;
 };
 
 /* Private function prototypes */
 
-static bstDataT *BSTData(bstADT bst, void *np);
-static void *RecInsert(bstADT bst, void **tp, void *kp, void *clientData);
-static void *RecDelete(bstADT bst, void **tp, void *kp);
-static void *DetachSmallest(bstADT bst, void **tp);
-static void RecMap(nodeFnT fn, bstADT bst, void *np,
-                   traversalOrderT order, void *clientData);
-static void RecFree(bstADT bst, void *np, nodeFnT freeNodeFn);
-static int Height(bstADT bst, void *np);
-static void FixHeight(bstADT bst, void *np);
-static void Rebalance(bstADT bst, void **tp);
-static void RotateLeft(bstADT bst, void **tp);
-static void RotateRight(bstADT bst, void **tp);
+static linkT *Links(bstADT bst, void *np);
+static void *Plant(bstADT bst, void **slot, void *kp, void *clientData);
+static void *Uproot(bstADT bst, void **slot, void *kp);
+static void *TakeFirst(bstADT bst, void **slot);
+static void Visit(bstADT bst, void *np, nodeFnT fn, int turn,
+                  void *clientData);
+static void Discard(bstADT bst, void *np, nodeFnT freeNodeFn);
+static int Levels(bstADT bst, void *np);
+static void Measure(bstADT bst, void *np);
+static void Level(bstADT bst, void **slot);
+static void Raise(bstADT bst, void **slot, int side);
 
 /* Exported entries */
 
 bstADT NewBST(int userSize, cmpFnT cmpFn, nodeInitFnT nodeInitFn)
 {
     bstADT bst;
-    int unit;
+    size_t unit, units;
 
     unit = sizeof (void *);
+    units = ((size_t) userSize + unit - 1) / unit;
     bst = New(bstADT);
-    bst->root = NULL;
-    bst->userSize = (userSize + unit - 1) / unit * unit;
-    bst->totalSize = bst->userSize + sizeof (bstDataT);
-    bst->cmpFn = cmpFn;
-    bst->nodeInitFn = nodeInitFn;
+    bst->top = NULL;
+    bst->linkOffset = units * unit;
+    bst->order = cmpFn;
+    bst->fill = nodeInitFn;
     return (bst);
 }
 
 void FreeBST(bstADT bst, nodeFnT freeNodeFn)
 {
-    RecFree(bst, bst->root, freeNodeFn);
+    Discard(bst, bst->top, freeNodeFn);
     FreeBlock(bst);
 }
 
 void *FindBSTNode(bstADT bst, void *kp)
 {
     void *np;
-    int sign;
+    int cmp;
 
-    np = bst->root;
-    while (np != NULL) {
-        sign = bst->cmpFn(kp, np);
-        if (sign == 0) return (np);
-        np = (sign < 0) ? BSTData(bst, np)->left : BSTData(bst, np)->right;
+    for (np = bst->top; np != NULL; np = Links(bst, np)->kid[cmp > 0]) {
+        cmp = bst->order(kp, np);
+        if (cmp == 0) break;
     }
-    return (NULL);
+    return (np);
 }
 
 void *InsertBSTNode(bstADT bst, void *kp, void *clientData)
 {
-    return (RecInsert(bst, &bst->root, kp, clientData));
+    return (Plant(bst, &bst->top, kp, clientData));
 }
 
 void *DeleteBSTNode(bstADT bst, void *kp)
 {
-    return (RecDelete(bst, &bst->root, kp));
+    return (Uproot(bst, &bst->top, kp));
 }
+
+/*
+ * Implementation notes: MapBST
+ * ----------------------------
+ * The three orders differ only in the moment at which a node is
+ * handed to the client: before its two subtrees, between them
+ * or after them.  MapBST turns the order into that moment (0, 1
+ * or 2) and Visit does the rest.
+ */
 
 void MapBST(nodeFnT fn, bstADT bst, traversalOrderT order,
             void *clientData)
 {
-    RecMap(fn, bst, bst->root, order, clientData);
+    int turn;
+
+    turn = 1;
+    switch (order) {
+      case PreOrder:  turn = 0; break;
+      case InOrder:   turn = 1; break;
+      case PostOrder: turn = 2; break;
+    }
+    Visit(bst, bst->top, fn, turn, clientData);
 }
 
 void *BSTRoot(bstADT bst)
 {
-    return (bst->root);
+    return (bst->top);
 }
 
 void *BSTLeftChild(bstADT bst, void *np)
 {
-    if (np == NULL) Error("BSTLeftChild: Argument is NULL");
-    return (BSTData(bst, np)->left);
+    if (np == NULL) Error("BSTLeftChild: NULL is not a node");
+    return (Links(bst, np)->kid[Smaller]);
 }
 
 void *BSTRightChild(bstADT bst, void *np)
 {
-    if (np == NULL) Error("BSTRightChild: Argument is NULL");
-    return (BSTData(bst, np)->right);
+    if (np == NULL) Error("BSTRightChild: NULL is not a node");
+    return (Links(bst, np)->kid[Larger]);
 }
 
 /* Private functions */
 
 /*
- * Function: BSTData
- * Usage: dp = BSTData(bst, np);
- * -----------------------------
- * This function returns the address of the package's own
- * fields inside the node np.
+ * Function: Links
+ * Usage: lp = Links(bst, np);
+ * ---------------------------
+ * This function returns the address of the package's part of
+ * the node np.
  */
 
-static bstDataT *BSTData(bstADT bst, void *np)
+static linkT *Links(bstADT bst, void *np)
 {
-    return ((bstDataT *) ((char *) np + bst->userSize));
+    return ((linkT *) ((char *) np + bst->linkOffset));
 }
 
 /*
- * Function: RecInsert
- * Usage: np = RecInsert(bst, &tree, kp, clientData);
- * --------------------------------------------------
- * This function inserts the key into the subtree whose root
- * pointer is stored at address tp and returns the node that
- * holds the key.  On the way back from the recursion it
- * restores the balance of every subtree it went through.
+ * Function: Plant
+ * Usage: np = Plant(bst, &subtree, kp, clientData);
+ * -------------------------------------------------
+ * This function does the work of InsertBSTNode on the subtree
+ * whose root pointer is stored in *slot.  When it runs off the
+ * bottom of the tree, the key is new: a leaf is allocated,
+ * hooked into the slot and given to the client's function to be
+ * filled in.  Every subtree on the way back up is levelled
+ * again, because the new leaf may have made it lopsided.
  */
 
-static void *RecInsert(bstADT bst, void **tp, void *kp, void *clientData)
+static void *Plant(bstADT bst, void **slot, void *kp, void *clientData)
 {
-    void *np, *result;
-    bstDataT *dp;
-    int sign;
+    void *np, *found;
+    linkT *lp;
+    int cmp;
 
-    np = *tp;
+    np = *slot;
     if (np == NULL) {
-        np = GetBlock(bst->totalSize);
-        dp = BSTData(bst, np);
-        dp->left = dp->right = NULL;
-        dp->height = 1;
-        *tp = np;
-        if (bst->nodeInitFn != NULL) bst->nodeInitFn(np, kp, clientData);
+        np = GetBlock(bst->linkOffset + sizeof (linkT));
+        lp = Links(bst, np);
+        lp->kid[Smaller] = lp->kid[Larger] = NULL;
+        lp->levels = 1;
+        *slot = np;
+        if (bst->fill != NULL) bst->fill(np, kp, clientData);
         return (np);
     }
-    sign = bst->cmpFn(kp, np);
-    if (sign == 0) return (np);
-    dp = BSTData(bst, np);
-    if (sign < 0) {
-        result = RecInsert(bst, &dp->left, kp, clientData);
-    } else {
-        result = RecInsert(bst, &dp->right, kp, clientData);
-    }
-    Rebalance(bst, tp);
-    return (result);
+    cmp = bst->order(kp, np);
+    if (cmp == 0) return (np);
+    found = Plant(bst, &Links(bst, np)->kid[cmp > 0], kp, clientData);
+    Level(bst, slot);
+    return (found);
 }
 
 /*
- * Function: RecDelete
- * Usage: np = RecDelete(bst, &tree, kp);
+ * Function: Uproot
+ * Usage: np = Uproot(bst, &subtree, kp);
  * --------------------------------------
- * This function unlinks the node with the given key from the
- * subtree whose root pointer is at address tp and returns it.
- * A node with two children is replaced by the smallest node of
- * its right subtree.  The nodes themselves are relinked (their
- * contents are never copied) because the client owns what is
- * stored in them.
+ * This function does the work of DeleteBSTNode on the subtree
+ * whose root pointer is stored in *slot: it takes the node with
+ * the given key out of the tree and returns it, or returns NULL
+ * if there is no such node.  A node with at most one subtree is
+ * replaced by that subtree.  A node with two is replaced by the
+ * node that follows it in key order, which is the first node of
+ * its Larger subtree and takes over both subtrees.  Nodes are
+ * relinked and never copied, since their contents belong to the
+ * client.
  */
 
-static void *RecDelete(bstADT bst, void **tp, void *kp)
+static void *Uproot(bstADT bst, void **slot, void *kp)
 {
-    void *np, *result, *successor;
-    bstDataT *dp, *sp;
-    int sign;
+    void *np, *victim, *heir;
+    linkT *lp;
+    int cmp;
 
-    np = *tp;
+    np = *slot;
     if (np == NULL) return (NULL);
-    dp = BSTData(bst, np);
-    sign = bst->cmpFn(kp, np);
-    if (sign < 0) {
-        result = RecDelete(bst, &dp->left, kp);
-    } else if (sign > 0) {
-        result = RecDelete(bst, &dp->right, kp);
-    } else {
-        result = np;
-        if (dp->left == NULL) {
-            *tp = dp->right;
-        } else if (dp->right == NULL) {
-            *tp = dp->left;
-        } else {
-            successor = DetachSmallest(bst, &dp->right);
-            sp = BSTData(bst, successor);
-            sp->left = dp->left;
-            sp->right = dp->right;
-            *tp = successor;
-        }
-        dp->left = dp->right = NULL;
+    lp = Links(bst, np);
+    cmp = bst->order(kp, np);
+    if (cmp != 0) {
+        victim = Uproot(bst, &lp->kid[cmp > 0], kp);
+        if (victim != NULL) Level(bst, slot);
+        return (victim);
     }
-    if (result != NULL) Rebalance(bst, tp);
-    return (result);
+    if (lp->kid[Smaller] == NULL || lp->kid[Larger] == NULL) {
+        *slot = lp->kid[lp->kid[Smaller] == NULL ? Larger : Smaller];
+    } else {
+        heir = TakeFirst(bst, &lp->kid[Larger]);
+        *Links(bst, heir) = *lp;
+        *slot = heir;
+    }
+    lp->kid[Smaller] = lp->kid[Larger] = NULL;
+    Level(bst, slot);
+    return (np);
 }
 
 /*
- * Function: DetachSmallest
- * Usage: np = DetachSmallest(bst, &tree);
- * ---------------------------------------
- * This function unlinks and returns the leftmost node of a
- * subtree that is not empty.
+ * Function: TakeFirst
+ * Usage: np = TakeFirst(bst, &subtree);
+ * -------------------------------------
+ * This function unhooks and returns the node with the first key
+ * of a subtree that is not empty.
  */
 
-static void *DetachSmallest(bstADT bst, void **tp)
+static void *TakeFirst(bstADT bst, void **slot)
 {
-    void *np, *result;
-    bstDataT *dp;
+    void *np, *first;
+    linkT *lp;
 
-    np = *tp;
-    dp = BSTData(bst, np);
-    if (dp->left == NULL) {
-        *tp = dp->right;
+    np = *slot;
+    lp = Links(bst, np);
+    if (lp->kid[Smaller] == NULL) {
+        *slot = lp->kid[Larger];
         return (np);
     }
-    result = DetachSmallest(bst, &dp->left);
-    Rebalance(bst, tp);
-    return (result);
+    first = TakeFirst(bst, &lp->kid[Smaller]);
+    Level(bst, slot);
+    return (first);
 }
 
-static void RecMap(nodeFnT fn, bstADT bst, void *np,
-                   traversalOrderT order, void *clientData)
+/*
+ * Function: Visit
+ * Usage: Visit(bst, np, fn, turn, clientData);
+ * --------------------------------------------
+ * This function applies fn to the nodes of the subtree np.  The
+ * work on a node has three steps; fn is called at step number
+ * turn, and the first two steps are each followed by the walk
+ * of one subtree.
+ */
+
+static void Visit(bstADT bst, void *np, nodeFnT fn, int turn,
+                  void *clientData)
 {
-    bstDataT *dp;
+    void *kid[2];
+    int step;
 
     if (np == NULL) return;
-    dp = BSTData(bst, np);
-    if (order == PreOrder) fn(np, clientData);
-    RecMap(fn, bst, dp->left, order, clientData);
-    if (order == InOrder) fn(np, clientData);
-    RecMap(fn, bst, dp->right, order, clientData);
-    if (order == PostOrder) fn(np, clientData);
+    kid[Smaller] = Links(bst, np)->kid[Smaller];
+    kid[Larger] = Links(bst, np)->kid[Larger];
+    for (step = 0; step <= 2; step++) {
+        if (step == turn) fn(np, clientData);
+        if (step < 2) Visit(bst, kid[step], fn, turn, clientData);
+    }
 }
 
-static void RecFree(bstADT bst, void *np, nodeFnT freeNodeFn)
+/*
+ * Function: Discard
+ * Usage: Discard(bst, np, freeNodeFn);
+ * ------------------------------------
+ * This function releases the nodes of a subtree, children
+ * before parents.  The client's function, if there is one, is
+ * expected to free the node it receives.
+ */
+
+static void Discard(bstADT bst, void *np, nodeFnT freeNodeFn)
 {
-    bstDataT *dp;
+    int side;
 
     if (np == NULL) return;
-    dp = BSTData(bst, np);
-    RecFree(bst, dp->left, freeNodeFn);
-    RecFree(bst, dp->right, freeNodeFn);
-    if (freeNodeFn == NULL) {
-        FreeBlock(np);
-    } else {
+    for (side = Smaller; side <= Larger; side++) {
+        Discard(bst, Links(bst, np)->kid[side], freeNodeFn);
+    }
+    if (freeNodeFn != NULL) {
         freeNodeFn(np, NULL);
+    } else {
+        FreeBlock(np);
     }
 }
 
 /*
- * Functions: Height, FixHeight
+ * Functions: Levels, Measure
+ * --------------------------
+ * Levels returns the number of levels of a subtree, which is 0
+ * for an empty one.  Measure brings the count stored in a node
+ * up to date, assuming that the counts of its children are
+ * right.
+ */
+
+static int Levels(bstADT bst, void *np)
+{
+    if (np == NULL) return (0);
+    return (Links(bst, np)->levels);
+}
+
+static void Measure(bstADT bst, void *np)
+{
+    linkT *lp;
+    int below, other;
+
+    lp = Links(bst, np);
+    below = Levels(bst, lp->kid[Smaller]);
+    other = Levels(bst, lp->kid[Larger]);
+    if (other > below) below = other;
+    lp->levels = below + 1;
+}
+
+/*
+ * Function: Level
+ * Usage: Level(bst, &subtree);
  * ----------------------------
- * Height returns the height of a subtree (0 if it is empty);
- * FixHeight recomputes the height of a node from its children.
+ * This function restores the balance of a subtree whose two
+ * children are balanced themselves but may now differ by two
+ * levels.  If they do, the taller child is raised to the root.
+ * Raising it is not enough when its own taller side is the one
+ * that faces the middle of the tree; in that case the
+ * grandchild on that side is raised first.
  */
 
-static int Height(bstADT bst, void *np)
+static void Level(bstADT bst, void **slot)
 {
-    return ((np == NULL) ? 0 : BSTData(bst, np)->height);
-}
+    linkT *lp, *cp;
+    int tall, excess;
 
-static void FixHeight(bstADT bst, void *np)
-{
-    bstDataT *dp;
-    int lh, rh;
-
-    dp = BSTData(bst, np);
-    lh = Height(bst, dp->left);
-    rh = Height(bst, dp->right);
-    dp->height = 1 + ((lh > rh) ? lh : rh);
+    if (*slot == NULL) return;
+    Measure(bst, *slot);
+    lp = Links(bst, *slot);
+    excess = Levels(bst, lp->kid[Larger]) - Levels(bst, lp->kid[Smaller]);
+    if (excess >= -1 && excess <= 1) return;
+    tall = (excess > 0) ? Larger : Smaller;
+    cp = Links(bst, lp->kid[tall]);
+    if (Levels(bst, cp->kid[1 - tall]) > Levels(bst, cp->kid[tall])) {
+        Raise(bst, &lp->kid[tall], 1 - tall);
+    }
+    Raise(bst, slot, tall);
 }
 
 /*
- * Function: Rebalance
- * Usage: Rebalance(bst, &tree);
- * -----------------------------
- * This function is called on a subtree whose two children are
- * balanced but whose heights may differ by two.  It updates the
- * height of the root and, if necessary, performs the single or
- * double rotation that restores the AVL property.
+ * Function: Raise
+ * Usage: Raise(bst, &subtree, side);
+ * ----------------------------------
+ * This function performs a rotation: the child on the given
+ * side of the root of the subtree becomes the new root, the old
+ * root becomes its child on the opposite side, and the subtree
+ * that lay between the two changes parent.  The order of the
+ * keys is not affected.
  */
 
-static void Rebalance(bstADT bst, void **tp)
+static void Raise(bstADT bst, void **slot, int side)
 {
-    void *np;
-    bstDataT *dp, *cp;
-    int diff;
+    void *old, *riser;
 
-    np = *tp;
-    if (np == NULL) return;
-    FixHeight(bst, np);
-    dp = BSTData(bst, np);
-    diff = Height(bst, dp->right) - Height(bst, dp->left);
-    if (diff > 1) {
-        cp = BSTData(bst, dp->right);
-        if (Height(bst, cp->left) > Height(bst, cp->right)) {
-            RotateRight(bst, &dp->right);
-        }
-        RotateLeft(bst, tp);
-    } else if (diff < -1) {
-        cp = BSTData(bst, dp->left);
-        if (Height(bst, cp->right) > Height(bst, cp->left)) {
-            RotateLeft(bst, &dp->left);
-        }
-        RotateRight(bst, tp);
-    }
-}
-
-static void RotateLeft(bstADT bst, void **tp)
-{
-    void *parent, *child;
-
-    parent = *tp;
-    child = BSTData(bst, parent)->right;
-    BSTData(bst, parent)->right = BSTData(bst, child)->left;
-    BSTData(bst, child)->left = parent;
-    FixHeight(bst, parent);
-    FixHeight(bst, child);
-    *tp = child;
-}
-
-static void RotateRight(bstADT bst, void **tp)
-{
-    void *parent, *child;
-
-    parent = *tp;
-    child = BSTData(bst, parent)->left;
-    BSTData(bst, parent)->left = BSTData(bst, child)->right;
-    BSTData(bst, child)->right = parent;
-    FixHeight(bst, parent);
-    FixHeight(bst, child);
-    *tp = child;
+    old = *slot;
+    riser = Links(bst, old)->kid[side];
+    Links(bst, old)->kid[side] = Links(bst, riser)->kid[1 - side];
+    Links(bst, riser)->kid[1 - side] = old;
+    Measure(bst, old);
+    Measure(bst, riser);
+    *slot = riser;
 }

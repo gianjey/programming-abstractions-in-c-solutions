@@ -6,6 +6,7 @@
  */
 
 import java.awt.Graphics;
+import java.awt.Rectangle;
 
 public class Oval extends Shape
 {
@@ -14,36 +15,41 @@ public class Oval extends Shape
      * Usage: shape = new Oval(x0, y0, x1, y1);
      * ----------------------------------------
      * Creates the oval inscribed in the rectangle that has
-     * (x0, y0) and (x1, y1) as diagonally opposite corners.  The
-     * form without arguments exists for the benefit of the
-     * Circle subclass, which fills in the fields itself.
+     * (x0, y0) and (x1, y1) as diagonally opposite corners.
      */
-
-    protected Oval() {}
 
     public Oval(int x0, int y0, int x1, int y1)
     {
-        x = Math.min(x0, x1);
-        y = Math.min(y0, y1);
-        width = Math.abs(x1 - x0);
-        height = Math.abs(y1 - y0);
+        this(boxBetween(x0, y0, x1, y1));
     }
 
     /*
-     * Public method: draw
-     * -------------------
-     * Draws the oval.  A filled oval is drawn as the solid
-     * interior plus the outline, so that it covers the same
-     * pixels as the outline version.
+     * Protected constructor: Oval
+     * ---------------------------
+     * Creates the oval inscribed in the given box.  The Circle
+     * subclass uses it, after working out a box of its own.
      */
 
-    public void draw(Graphics g)
+    protected Oval(Rectangle box)
     {
-        g.setColor(color);
-        if (filled) {
-            g.fillOval(x, y, width, height);
-        }
-        g.drawOval(x, y, width, height);
+        super(box);
+    }
+
+    /*
+     * Protected methods: paintBoundary, paintInterior
+     * -----------------------------------------------
+     * A filled oval is the solid interior plus the outline, so
+     * that it covers the same pixels as the outline version.
+     */
+
+    protected void paintBoundary(Graphics g)
+    {
+        g.drawOval(left(), top(), wide(), high());
+    }
+
+    protected void paintInterior(Graphics g)
+    {
+        g.fillOval(left(), top(), wide(), high());
     }
 
     /*
@@ -68,8 +74,8 @@ public class Oval extends Shape
     {
         double dx, dy;
 
-        dx = (x - (this.x + width / 2.0)) / (width / 2.0 + 0.5);
-        dy = (y - (this.y + height / 2.0)) / (height / 2.0 + 0.5);
+        dx = (x - (left() + wide() / 2.0)) / (wide() / 2.0 + 0.5);
+        dy = (y - (top() + high() / 2.0)) / (high() / 2.0 + 0.5);
         return (dx * dx + dy * dy <= 1.0);
     }
 }

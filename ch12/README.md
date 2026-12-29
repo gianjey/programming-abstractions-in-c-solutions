@@ -4,7 +4,7 @@ Answers to the review questions are in [review-questions.md](review-questions.md
 
 ## Shared modules
 
-The exercises of this chapter are clients of the two abstractions presented in the text. Both were rewritten for this folder with the interfaces of the book, so the chapter does not depend on any other folder.
+The exercises of this chapter are clients of the two abstractions presented in the text. The interfaces are those of the book; the implementations were written for this repository, so the chapter does not depend on any other folder.
 
 | Files | Contents |
 |-------|----------|

@@ -1,7 +1,19 @@
 /*
  * File: exp.c
  * -----------
- * This file implements the exp.h interface.
+ * Expression trees behind the exp.h interface, written for this
+ * repository.
+ *
+ * A node is a plain record, not a union: it has one field for each
+ * piece of data that some kind of node needs, and a node uses only
+ * the fields of its own kind.  The others stay at zero.  This costs
+ * a few bytes per node and in return every node can be created by
+ * one function (BlankNode) and checked by one function (Checked).
+ *
+ *     kind             fields in use
+ *     IntegerType      number
+ *     IdentifierType   name
+ *     CompoundType     symbol, side[LEFT], side[RIGHT]
  */
 
 #include <stdio.h>
@@ -9,106 +21,124 @@
 #include "strlib.h"
 #include "exp.h"
 
-/*
- * Type: expressionCDT
- * -------------------
- * A node is a tagged union: the type field says which member of
- * the union value is in use.  The whole record is declared in one
- * piece so that the union can never be used without its tag.
- */
+enum { LEFT, RIGHT, NSides };
 
 struct expressionCDT {
-    exptypeT type;
-    union {
-        int intRep;
-        string idRep;
-        struct {
-            char op;
-            expressionADT lhs;
-            expressionADT rhs;
-        } compoundRep;
-    } value;
+    exptypeT kind;
+    int number;
+    string name;
+    char symbol;
+    expressionADT side[NSides];
 };
+
+/* Private function prototypes */
+
+static expressionADT BlankNode(exptypeT kind);
+static expressionADT Checked(expressionADT exp, exptypeT kind, string caller);
 
 /* Constructor functions */
 
 expressionADT NewIntegerExp(int n)
 {
-    expressionADT exp;
+    expressionADT node = BlankNode(IntegerType);
 
-    exp = New(expressionADT);
-    exp->type = IntegerType;
-    exp->value.intRep = n;
-    return (exp);
+    node->number = n;
+    return (node);
 }
 
 expressionADT NewIdentifierExp(string id)
 {
-    expressionADT exp;
+    expressionADT node = BlankNode(IdentifierType);
 
-    exp = New(expressionADT);
-    exp->type = IdentifierType;
-    exp->value.idRep = CopyString(id);
-    return (exp);
+    node->name = CopyString(id);
+    return (node);
 }
 
 expressionADT NewCompoundExp(char op,
                              expressionADT lhs,
                              expressionADT rhs)
 {
-    expressionADT exp;
+    expressionADT node = BlankNode(CompoundType);
 
-    exp = New(expressionADT);
-    exp->type = CompoundType;
-    exp->value.compoundRep.op = op;
-    exp->value.compoundRep.lhs = lhs;
-    exp->value.compoundRep.rhs = rhs;
-    return (exp);
+    node->symbol = op;
+    node->side[LEFT] = lhs;
+    node->side[RIGHT] = rhs;
+    return (node);
 }
 
 /* Selector functions */
 
 exptypeT ExpType(expressionADT exp)
 {
-    return (exp->type);
+    return (exp->kind);
 }
 
 int ExpInteger(expressionADT exp)
 {
-    if (ExpType(exp) != IntegerType) {
-        Error("Integer expression required");
-    }
-    return (exp->value.intRep);
+    return (Checked(exp, IntegerType, "ExpInteger")->number);
 }
 
 string ExpIdentifier(expressionADT exp)
 {
-    if (ExpType(exp) != IdentifierType) {
-        Error("Identifier expression required");
-    }
-    return (exp->value.idRep);
+    return (Checked(exp, IdentifierType, "ExpIdentifier")->name);
 }
 
 char ExpOperator(expressionADT exp)
 {
-    if (ExpType(exp) != CompoundType) {
-        Error("Compound expression required");
-    }
-    return (exp->value.compoundRep.op);
+    return (Checked(exp, CompoundType, "ExpOperator")->symbol);
 }
 
 expressionADT ExpLHS(expressionADT exp)
 {
-    if (ExpType(exp) != CompoundType) {
-        Error("Compound expression required");
-    }
-    return (exp->value.compoundRep.lhs);
+    return (Checked(exp, CompoundType, "ExpLHS")->side[LEFT]);
 }
 
 expressionADT ExpRHS(expressionADT exp)
 {
-    if (ExpType(exp) != CompoundType) {
-        Error("Compound expression required");
+    return (Checked(exp, CompoundType, "ExpRHS")->side[RIGHT]);
+}
+
+/* Private functions */
+
+/*
+ * Function: BlankNode
+ * Usage: node = BlankNode(kind);
+ * ------------------------------
+ * This function allocates a node of the given kind with all its
+ * data fields cleared.  The constructors then fill in the fields
+ * that their kind of node uses.
+ */
+
+static expressionADT BlankNode(exptypeT kind)
+{
+    expressionADT node;
+    int i;
+
+    node = New(expressionADT);
+    node->kind = kind;
+    node->number = 0;
+    node->name = NULL;
+    node->symbol = '\0';
+    for (i = 0; i < NSides; i++) {
+        node->side[i] = NULL;
     }
-    return (exp->value.compoundRep.rhs);
+    return (node);
+}
+
+/*
+ * Function: Checked
+ * Usage: node = Checked(exp, kind, caller);
+ * -----------------------------------------
+ * This function returns exp itself after checking that it is a
+ * node of the given kind.  If it is not, the selector named by
+ * caller has been applied to the wrong kind of node, which is
+ * reported as an error.
+ */
+
+static expressionADT Checked(expressionADT exp, exptypeT kind, string caller)
+{
+    if (exp->kind != kind) {
+        Error("%s applied to the wrong kind of expression", caller);
+    }
+    return (exp);
 }

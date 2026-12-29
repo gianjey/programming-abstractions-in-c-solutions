@@ -25,10 +25,49 @@
 
 #define MaxCount 1000000
 
+/*
+ * Type: bufferFnT
+ * ---------------
+ * Pointer to a function of the buffer.h interface that takes
+ * the buffer as its only argument and returns nothing.
+ */
+
+typedef void (*bufferFnT)(bufferADT buffer);
+
+/*
+ * Type: commandT
+ * --------------
+ * Description of a command that amounts to calling one function
+ * of the interface: its letter, the function it calls and the
+ * function it calls when the letter is preceded by W.  The
+ * commands with a word form are also the ones that take a
+ * repetition count; the others have NULL in wordFn.
+ */
+
+typedef struct {
+    char letter;
+    bufferFnT charFn;
+    bufferFnT wordFn;
+} commandT;
+
+static commandT simpleCommands[] = {
+    { 'F', MoveCursorForward, MoveCursorForwardWord },
+    { 'B', MoveCursorBackward, MoveCursorBackwardWord },
+    { 'D', DeleteCharacter, DeleteWord },
+    { 'J', MoveCursorToStart, NULL },
+    { 'E', MoveCursorToEnd, NULL },
+};
+
+#define NSimpleCommands (sizeof simpleCommands / sizeof simpleCommands[0])
+
 /* Private function prototypes */
 
 static bool ExecuteCommand(bufferADT buffer, string line);
+static commandT *SimpleCommand(char letter);
+static void Repeat(bufferADT buffer, bufferFnT fn, int count);
+static void InsertText(bufferADT buffer, string text);
 static int ScanCount(string line, int *pos, bool *given);
+static void RejectCommand(void);
 static void HelpCommand(void);
 
 /* Main program */
@@ -37,14 +76,17 @@ int main(void)
 {
     bufferADT buffer;
     string line;
+    bool running;
 
     buffer = NewBuffer();
-    while (TRUE) {
+    running = TRUE;
+    while (running) {
         printf("*");
         line = GetLine();
-        if (line == NULL || !ExecuteCommand(buffer, line)) break;
+        if (line == NULL) break;
+        running = ExecuteCommand(buffer, line);
         FreeBlock(line);
-        DisplayBuffer(buffer);
+        if (running) DisplayBuffer(buffer);
     }
     FreeBuffer(buffer);
     return (0);
@@ -52,78 +94,111 @@ int main(void)
 
 /*
  * Function: ExecuteCommand
- * Usage: if (!ExecuteCommand(buffer, line)) break;
- * ------------------------------------------------
+ * Usage: running = ExecuteCommand(buffer, line);
+ * ----------------------------------------------
  * Executes the command contained in line, which consists of an
  * optional count followed by the command letter, which for F, B
- * and D may be preceded by W.  A count in front of a command
- * that does not take one is an error.  The
- * function returns FALSE when the command asks to leave the
- * editor.
+ * and D may be preceded by W.  A count or a W in front of a
+ * command that does not take one is an error.  The commands
+ * that amount to calls to one function of the buffer.h interface
+ * are described by the table simpleCommands; the others are
+ * recognized here.  The function returns FALSE when the command
+ * asks to leave the editor and TRUE otherwise.
  */
 
 static bool ExecuteCommand(bufferADT buffer, string line)
 {
-    int i, pos, count;
-    bool given, word;
-    char cmd;
+    commandT *cmd;
+    int pos, count;
+    bool given, wordForm;
+    char letter;
 
     pos = 0;
     count = ScanCount(line, &pos, &given);
-    cmd = toupper(line[pos]);
-    if (given && cmd != 'F' && cmd != 'B' && cmd != 'D' && cmd != 'W') {
-        printf("Illegal command\n");
-        return (TRUE);
+    letter = toupper(line[pos]);
+    wordForm = (letter == 'W');
+    if (wordForm) {
+        pos++;
+        letter = toupper(line[pos]);
     }
-    word = FALSE;
-    if (cmd == 'W') {
-        word = TRUE;
-        cmd = toupper(line[++pos]);
-        if (cmd != 'F' && cmd != 'B' && cmd != 'D') {
-            printf("Illegal command\n");
-            return (TRUE);
-        }
-    }
-    switch (cmd) {
-      case 'I':
-        for (i = pos + 1; line[i] != '\0'; i++) {
-            InsertCharacter(buffer, line[i]);
-        }
-        break;
-      case 'D':
-        for (i = 0; i < count; i++) {
-            if (word) {
-                DeleteWord(buffer);
-            } else {
-                DeleteCharacter(buffer);
-            }
-        }
-        break;
-      case 'F':
-        for (i = 0; i < count; i++) {
-            if (word) {
-                MoveCursorForwardWord(buffer);
-            } else {
-                MoveCursorForward(buffer);
-            }
-        }
-        break;
-      case 'B':
-        for (i = 0; i < count; i++) {
-            if (word) {
-                MoveCursorBackwardWord(buffer);
-            } else {
-                MoveCursorBackward(buffer);
-            }
-        }
-        break;
-      case 'J': MoveCursorToStart(buffer); break;
-      case 'E': MoveCursorToEnd(buffer); break;
-      case 'H': HelpCommand(); break;
-      case 'Q': return (FALSE);
-      default:  printf("Illegal command\n"); break;
+    cmd = SimpleCommand(letter);
+    if ((given || wordForm) && (cmd == NULL || cmd->wordFn == NULL)) {
+        RejectCommand();
+    } else if (cmd != NULL) {
+        Repeat(buffer, (wordForm) ? cmd->wordFn : cmd->charFn, count);
+    } else if (letter == 'I') {
+        InsertText(buffer, line + pos + 1);
+    } else if (letter == 'H') {
+        HelpCommand();
+    } else if (letter == 'Q') {
+        return (FALSE);
+    } else {
+        RejectCommand();
     }
     return (TRUE);
+}
+
+/*
+ * Function: SimpleCommand
+ * Usage: cmd = SimpleCommand(letter);
+ * -----------------------------------
+ * Looks up the letter in the table simpleCommands and returns
+ * a pointer to its entry, or NULL if the letter is not there.
+ */
+
+static commandT *SimpleCommand(char letter)
+{
+    int i;
+
+    for (i = 0; i < NSimpleCommands; i++) {
+        if (simpleCommands[i].letter == letter) {
+            return (&simpleCommands[i]);
+        }
+    }
+    return (NULL);
+}
+
+/*
+ * Function: Repeat
+ * Usage: Repeat(buffer, fn, count);
+ * ---------------------------------
+ * Calls fn(buffer) count times.
+ */
+
+static void Repeat(bufferADT buffer, bufferFnT fn, int count)
+{
+    while (count > 0) {
+        fn(buffer);
+        count--;
+    }
+}
+
+/*
+ * Function: InsertText
+ * Usage: InsertText(buffer, text);
+ * --------------------------------
+ * Inserts the characters of text at the cursor, in order.
+ */
+
+static void InsertText(bufferADT buffer, string text)
+{
+    while (*text != '\0') {
+        InsertCharacter(buffer, *text);
+        text++;
+    }
+}
+
+/*
+ * Function: RejectCommand
+ * Usage: RejectCommand();
+ * -----------------------
+ * Tells the user that the line just typed is not a command the
+ * editor can execute.
+ */
+
+static void RejectCommand(void)
+{
+    printf("Invalid command\n");
 }
 
 /*

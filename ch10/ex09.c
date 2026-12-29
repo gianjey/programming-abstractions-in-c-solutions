@@ -53,6 +53,16 @@
 #define MaxPrintTime       15
 
 /*
+ * Constants: ParameterColumn, ResultColumn
+ * ----------------------------------------
+ * The widths of the label columns in the two parts of the
+ * report.
+ */
+
+#define ParameterColumn 20
+#define ResultColumn    22
+
+/*
  * Type: strategyT
  * ---------------
  * The two queueing strategies being compared.
@@ -61,64 +71,66 @@
 typedef enum { FirstComeFirstServed, ShortestJobFirst } strategyT;
 
 /*
- * Type: jobT
- * ----------
- * A print request: when it was issued and how much printing
- * time it still needs.
+ * Type: requestT
+ * --------------
+ * A print request: when it was issued and how many time units
+ * of printing it still needs.
  */
 
 typedef struct {
-    int arrivalTime;
-    int printTime;
-} *jobT;
+    int issuedAt;
+    int printLeft;
+} requestT;
 
 /*
- * Type: simDataT
+ * Type: outcomeT
  * --------------
- * The data of one run of the simulation.
+ * The results of one run of the simulation.
  */
 
 typedef struct {
-    strategyT strategy;
-    queueADT queue;
-    jobT activeJob;
-    int time;
-    int numJobs;
-    int numPrinted;
-    long totalWaitTime;
-    int maxWaitTime;
-    long totalQueueLength;
-} simDataT;
+    int issued;          /* requests created                      */
+    int printed;         /* requests that reached the printer     */
+    long waitSum;        /* sum of their waiting times            */
+    int waitMax;         /* longest waiting time                  */
+    long lengthSum;      /* sum of the queue lengths, every cycle */
+    int cycles;          /* duration of the run in time units     */
+} outcomeT;
 
 /* Private function prototypes */
 
-static void RunSimulation(simDataT *sdp, strategyT strategy, int seed);
-static void EnqueueJob(simDataT *sdp);
-static void ProcessQueue(simDataT *sdp);
-static void ReportResults(string title, simDataT *sdp);
-static double AverageWait(simDataT *sdp);
+static outcomeT Simulate(strategyT strategy, int seed);
+static void Submit(queueADT pending, strategyT strategy, int now);
+static requestT *Advance(requestT *printing, queueADT pending,
+                         int now, outcomeT *outcome);
+static double AverageWait(outcomeT *outcome);
+static void ShowOutcome(string title, outcomeT *outcome);
+static void ShowWhole(int column, string label, int value);
+static void ShowReal(int column, string label, double value);
 
 /* Main program */
 
 int main(int argc, char *argv[])
 {
-    simDataT fcfs, sjf;
+    outcomeT inOrder, shortestFirst;
+    double difference;
     int seed;
 
     seed = (argc > 1) ? atoi(argv[1]) : (int) time(NULL);
-    RunSimulation(&fcfs, FirstComeFirstServed, seed);
-    RunSimulation(&sjf, ShortestJobFirst, seed);
+    inOrder = Simulate(FirstComeFirstServed, seed);
+    shortestFirst = Simulate(ShortestJobFirst, seed);
     printf("Printer queue simulation with the following parameters:\n");
-    printf("  SimulationTime:     %4d\n", (int) SimulationTime);
-    printf("  ArrivalProbability: %7.2f\n", (double) ArrivalProbability);
-    printf("  MinPrintTime:       %4d\n", (int) MinPrintTime);
-    printf("  MaxPrintTime:       %4d\n", (int) MaxPrintTime);
+    ShowWhole(ParameterColumn, "SimulationTime:", SimulationTime);
+    ShowReal(ParameterColumn, "ArrivalProbability:", ArrivalProbability);
+    ShowWhole(ParameterColumn, "MinPrintTime:", MinPrintTime);
+    ShowWhole(ParameterColumn, "MaxPrintTime:", MaxPrintTime);
     printf("\n");
-    ReportResults("First come, first served", &fcfs);
-    ReportResults("Shortest job first", &sjf);
-    if (AverageWait(&sjf) < AverageWait(&fcfs)) {
+    ShowOutcome("First come, first served", &inOrder);
+    ShowOutcome("Shortest job first", &shortestFirst);
+    difference = AverageWait(&shortestFirst) - AverageWait(&inOrder);
+    if (difference < 0) {
         printf("Shortest job first gives the lower average wait.\n");
-    } else if (AverageWait(&sjf) > AverageWait(&fcfs)) {
+    } else if (difference > 0) {
         printf("First come, first served gives the lower average wait.\n");
     } else {
         printf("The two strategies give the same average wait.\n");
@@ -127,127 +139,152 @@ int main(int argc, char *argv[])
 }
 
 /*
- * Function: RunSimulation
- * Usage: RunSimulation(&simData, strategy, seed);
- * -----------------------------------------------
- * Runs a complete simulation with the given strategy and seed,
- * leaving the results in the data block.  After SimulationTime
- * no new requests are issued and the loop continues until the
- * queue has been emptied.
+ * Function: Simulate
+ * Usage: outcome = Simulate(strategy, seed);
+ * ------------------------------------------
+ * Runs a complete simulation with the given strategy, starting
+ * the random numbers from seed, and returns its results.  In
+ * each time unit a request may be issued, then the printer
+ * goes through one cycle, then the length of the queue is
+ * sampled.  After SimulationTime no new requests are issued
+ * and the run continues until the queue has been emptied.
  */
 
-static void RunSimulation(simDataT *sdp, strategyT strategy, int seed)
+static outcomeT Simulate(strategyT strategy, int seed)
 {
+    outcomeT outcome = { 0, 0, 0, 0, 0, 0 };
+    queueADT pending;
+    requestT *printing;
+    int now;
+
     srand(seed);
-    sdp->strategy = strategy;
-    sdp->queue = NewQueue();
-    sdp->activeJob = NULL;
-    sdp->numJobs = 0;
-    sdp->numPrinted = 0;
-    sdp->totalWaitTime = 0;
-    sdp->maxWaitTime = 0;
-    sdp->totalQueueLength = 0;
-    for (sdp->time = 0;
-         sdp->time < SimulationTime || !QueueIsEmpty(sdp->queue);
-         sdp->time++) {
-        if (sdp->time < SimulationTime
-            && RandomChance(ArrivalProbability)) {
-            EnqueueJob(sdp);
+    pending = NewQueue();
+    printing = NULL;
+    now = 0;
+    while (now < SimulationTime || !QueueIsEmpty(pending)) {
+        if (now < SimulationTime && RandomChance(ArrivalProbability)) {
+            Submit(pending, strategy, now);
+            outcome.issued++;
         }
-        ProcessQueue(sdp);
-        sdp->totalQueueLength += QueueLength(sdp->queue);
+        printing = Advance(printing, pending, now, &outcome);
+        outcome.lengthSum += QueueLength(pending);
+        now++;
     }
-    if (sdp->activeJob != NULL) FreeBlock(sdp->activeJob);
-    FreeQueue(sdp->queue);
+    outcome.cycles = now;
+    if (printing != NULL) FreeBlock(printing);
+    FreeQueue(pending);
+    return (outcome);
 }
 
 /*
- * Function: EnqueueJob
- * Usage: EnqueueJob(&simData);
- * ----------------------------
- * Creates a new print request and adds it to the queue in the
- * way the strategy requires.  Under shortest-job-first the
- * priority is the printing time: a smaller number comes out
- * first, and equal jobs keep their order of arrival.
- */
-
-static void EnqueueJob(simDataT *sdp)
-{
-    jobT job;
-
-    sdp->numJobs++;
-    job = New(jobT);
-    job->arrivalTime = sdp->time;
-    job->printTime = RandomInteger(MinPrintTime, MaxPrintTime);
-    if (sdp->strategy == ShortestJobFirst) {
-        PriorityEnqueue(sdp->queue, job, job->printTime);
-    } else {
-        Enqueue(sdp->queue, job);
-    }
-}
-
-/*
- * Function: ProcessQueue
- * Usage: ProcessQueue(&simData);
- * ------------------------------
- * Performs one time cycle for the printer.  An idle printer
- * starts the job at the head of the queue and the time that
- * job has waited is recorded.  A busy printer uses up one unit
- * of the job's printing time or, when none is left, finishes
- * the job and becomes idle.
- */
-
-static void ProcessQueue(simDataT *sdp)
-{
-    jobT job;
-    int wait;
-
-    job = sdp->activeJob;
-    if (job == NULL) {
-        if (!QueueIsEmpty(sdp->queue)) {
-            job = Dequeue(sdp->queue);
-            sdp->activeJob = job;
-            sdp->numPrinted++;
-            wait = sdp->time - job->arrivalTime;
-            sdp->totalWaitTime += wait;
-            if (wait > sdp->maxWaitTime) sdp->maxWaitTime = wait;
-        }
-    } else if (job->printTime == 0) {
-        FreeBlock(job);
-        sdp->activeJob = NULL;
-    } else {
-        job->printTime--;
-    }
-}
-
-/*
- * Function: ReportResults
- * Usage: ReportResults(title, &simData);
+ * Function: Submit
+ * Usage: Submit(pending, strategy, now);
  * --------------------------------------
- * Displays the results of one run.
+ * Creates a print request issued at time now, with a random
+ * printing time, and adds it to the queue in the way the
+ * strategy requires.  Under shortest-job-first the priority is
+ * the printing time: a smaller number comes out first, and
+ * equal jobs keep their order of arrival.
  */
 
-static void ReportResults(string title, simDataT *sdp)
+static void Submit(queueADT pending, strategyT strategy, int now)
 {
-    printf("%s\n", title);
-    printf("  Requests issued:      %4d\n", sdp->numJobs);
-    printf("  Requests printed:     %4d\n", sdp->numPrinted);
-    printf("  Average waiting time: %7.2f\n", AverageWait(sdp));
-    printf("  Longest waiting time: %4d\n", sdp->maxWaitTime);
-    printf("  Average queue length: %7.2f\n",
-           (double) sdp->totalQueueLength / sdp->time);
-    printf("\n");
+    requestT *request;
+
+    request = New(requestT *);
+    request->issuedAt = now;
+    request->printLeft = RandomInteger(MinPrintTime, MaxPrintTime);
+    switch (strategy) {
+      case ShortestJobFirst:
+        PriorityEnqueue(pending, request, request->printLeft);
+        break;
+      case FirstComeFirstServed:
+        Enqueue(pending, request);
+        break;
+    }
+}
+
+/*
+ * Function: Advance
+ * Usage: printing = Advance(printing, pending, now, &outcome);
+ * ------------------------------------------------------------
+ * Performs one time cycle for the printer and returns the
+ * request it is working on afterwards (NULL if it is idle).
+ * A busy printer uses up one unit of the request's printing
+ * time or, when none is left, finishes the request and becomes
+ * idle.  An idle printer starts the request at the head of the
+ * queue, and the time that request has waited is recorded.
+ */
+
+static requestT *Advance(requestT *printing, queueADT pending,
+                         int now, outcomeT *outcome)
+{
+    int waited;
+
+    if (printing != NULL) {
+        if (printing->printLeft > 0) {
+            printing->printLeft--;
+            return (printing);
+        }
+        FreeBlock(printing);
+        return (NULL);
+    }
+    if (QueueIsEmpty(pending)) return (NULL);
+    printing = Dequeue(pending);
+    waited = now - printing->issuedAt;
+    outcome->printed++;
+    outcome->waitSum += waited;
+    if (waited > outcome->waitMax) outcome->waitMax = waited;
+    return (printing);
 }
 
 /*
  * Function: AverageWait
- * Usage: wait = AverageWait(&simData);
+ * Usage: wait = AverageWait(&outcome);
  * ------------------------------------
  * Returns the average time a request spent in the queue.
  */
 
-static double AverageWait(simDataT *sdp)
+static double AverageWait(outcomeT *outcome)
 {
-    if (sdp->numPrinted == 0) return (0);
-    return ((double) sdp->totalWaitTime / sdp->numPrinted);
+    if (outcome->printed == 0) return (0);
+    return ((double) outcome->waitSum / outcome->printed);
+}
+
+/*
+ * Function: ShowOutcome
+ * Usage: ShowOutcome(title, &outcome);
+ * ------------------------------------
+ * Displays the results of one run under the given title.
+ */
+
+static void ShowOutcome(string title, outcomeT *outcome)
+{
+    printf("%s\n", title);
+    ShowWhole(ResultColumn, "Requests issued:", outcome->issued);
+    ShowWhole(ResultColumn, "Requests printed:", outcome->printed);
+    ShowReal(ResultColumn, "Average waiting time:", AverageWait(outcome));
+    ShowWhole(ResultColumn, "Longest waiting time:", outcome->waitMax);
+    ShowReal(ResultColumn, "Average queue length:",
+             (double) outcome->lengthSum / outcome->cycles);
+    printf("\n");
+}
+
+/*
+ * Functions: ShowWhole, ShowReal
+ * Usage: ShowWhole(column, label, value);
+ *        ShowReal(column, label, value);
+ * ---------------------------------------
+ * Each displays one indented line consisting of a label, in a
+ * column of the given width, and an integer or a real value.
+ */
+
+static void ShowWhole(int column, string label, int value)
+{
+    printf("  %-*s%4d\n", column, label, value);
+}
+
+static void ShowReal(int column, string label, double value)
+{
+    printf("  %-*s%7.2f\n", column, label, value);
 }

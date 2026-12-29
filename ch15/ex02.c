@@ -100,7 +100,7 @@ static void PrintStringSet(setADT set)
     int count;
 
     if (GetSetClass(set) != PtrSet) {
-        Error("PrintStringSet: Set is not a pointer set");
+        Error("PrintStringSet: The elements of this set are not pointers");
     }
     printf("{");
     count = 0;

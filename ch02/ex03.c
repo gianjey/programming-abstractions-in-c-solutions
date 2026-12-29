@@ -2,85 +2,144 @@
  * File: ex03.c
  * ------------
  * Chapter 2, programming exercise 3.
- * A variant of the gymnastics judging program of Figure 2-2 (the
- * structure and the function names follow the book's gymjudge.c):
- * the scores of the judges are read into an array, and the average
- * is computed after discarding one highest and one lowest score.
- * At least three judges are therefore required.
+ * The exercise asks for a variant of the gymnastics judging program
+ * of Figure 2-2 in which one highest and one lowest score are left
+ * out of the average.  The program keeps the dialogue of the book's
+ * sample run (the same prompts and the same result line) so that
+ * the two can be compared, but the code is written for this
+ * repository: the panel of judges is a record that holds the marks
+ * together with their number, and the functions that fill it and
+ * compute the result are organized differently from the book's.
+ * At least three judges are required, since two marks are dropped.
  */
 
 #include <stdio.h>
 #include "genlib.h"
 #include "simpio.h"
 
-/* Constants */
+/*
+ * Constants
+ * ---------
+ * SmallestPanel -- Fewest judges for which a result exists
+ * LargestPanel  -- Most judges the program has room for
+ * LowestMark    -- Lower limit of a legal score
+ * HighestMark   -- Upper limit of a legal score
+ */
 
-#define MaxJudges 100
-#define MinJudges   3
-#define MinScore    0.0
-#define MaxScore   10.0
+#define SmallestPanel   3
+#define LargestPanel  100
+#define LowestMark      0.0
+#define HighestMark    10.0
+
+/*
+ * Type: panelT
+ * ------------
+ * The marks awarded by a panel of judges: marks[0] to
+ * marks[size - 1] are in use, in the order in which the judges
+ * were asked.
+ */
+
+typedef struct {
+    double marks[LargestPanel];
+    int size;
+} panelT;
 
 /* Private function prototypes */
 
-static void ReadAllScores(double scores[], int nJudges);
-static double GetScore(int judge);
+static int AskPanelSize(void);
+static void CollectMarks(panelT *panel, int size);
+static double AskMark(int seat);
+static bool IsLegalMark(double mark);
 static double TrimmedMean(double array[], int n);
 
 /* Main program */
 
 int main(void)
 {
-    double scores[MaxJudges];
-    int nJudges;
+    static panelT panel;
 
-    printf("Enter number of judges: ");
-    nJudges = GetInteger();
-    if (nJudges > MaxJudges) Error("Too many judges");
-    if (nJudges < MinJudges) {
-        Error("At least %d judges are needed", MinJudges);
-    }
-    ReadAllScores(scores, nJudges);
-    printf("The average score is %.2f\n", TrimmedMean(scores, nJudges));
+    CollectMarks(&panel, AskPanelSize());
+    printf("The average score is %.2f\n",
+           TrimmedMean(panel.marks, panel.size));
     return 0;
 }
 
 /*
- * Function: ReadAllScores
- * Usage: ReadAllScores(scores, nJudges);
- * --------------------------------------
- * Reads one score for each judge into the array scores, whose
- * allocated size must be at least nJudges.
+ * Function: AskPanelSize
+ * Usage: size = AskPanelSize();
+ * -----------------------------
+ * Asks how many judges there are and returns the answer.  The
+ * program stops with an error message if the number is larger
+ * than the panel record can hold or too small for a result to be
+ * computed.
  */
 
-static void ReadAllScores(double scores[], int nJudges)
+static int AskPanelSize(void)
 {
-    int i;
+    int size;
 
-    for (i = 0; i < nJudges; i++) {
-        scores[i] = GetScore(i);
+    printf("Enter number of judges: ");
+    size = GetInteger();
+    if (size > LargestPanel) {
+        Error("A panel has room for %d judges at most", LargestPanel);
+    }
+    if (size < SmallestPanel) {
+        Error("At least %d judges are needed", SmallestPanel);
+    }
+    return (size);
+}
+
+/*
+ * Function: CollectMarks
+ * Usage: CollectMarks(&panel, size);
+ * ----------------------------------
+ * Records in the panel the marks of size judges, asking for them
+ * in order.  In the dialogue the judges are numbered from 1.
+ */
+
+static void CollectMarks(panelT *panel, int size)
+{
+    int seat;
+
+    panel->size = 0;
+    for (seat = 1; seat <= size; seat++) {
+        panel->marks[panel->size++] = AskMark(seat);
     }
 }
 
 /*
- * Function: GetScore
- * Usage: score = GetScore(judge);
- * -------------------------------
- * Reads the score of one judge, asking again until the value lies
- * between MinScore and MaxScore.  Judges are numbered from 0
- * internally and from 1 in the prompt.
+ * Function: AskMark
+ * Usage: mark = AskMark(seat);
+ * ----------------------------
+ * Asks for the mark of the judge with the given number, as many
+ * times as it takes to obtain a legal one, and returns it.
  */
 
-static double GetScore(int judge)
+static double AskMark(int seat)
 {
-    double score;
+    double mark;
+    bool accepted;
 
-    while (TRUE) {
-        printf("Score for judge #%d: ", judge + 1);
-        score = GetReal();
-        if (score >= MinScore && score <= MaxScore) break;
-        printf("That score is out of range.  Try again.\n");
-    }
-    return (score);
+    do {
+        printf("Score for judge #%d: ", seat);
+        mark = GetReal();
+        accepted = IsLegalMark(mark);
+        if (!accepted) printf("That score is out of range.  Try again.\n");
+    } while (!accepted);
+    return (mark);
+}
+
+/*
+ * Function: IsLegalMark
+ * Usage: if (IsLegalMark(mark)) . . .
+ * -----------------------------------
+ * Returns TRUE if the mark lies between LowestMark and HighestMark,
+ * limits included.
+ */
+
+static bool IsLegalMark(double mark)
+{
+    return (mark >= LowestMark && mark <= HighestMark);
 }
 
 /*

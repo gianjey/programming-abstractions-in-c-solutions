@@ -11,7 +11,7 @@
  * Several implementations of this interface appear in this
  * chapter folder:
  *
- *     common/bst.c    no balancing (the strategy of Figure 13-10)
+ *     common/bst.c    no balancing
  *     ex11/bst.c      AVL balancing on insertion
  *     ex12/bst.c      AVL balancing on insertion and deletion
  *     ex13/bst.c      red-black trees
@@ -26,7 +26,8 @@
 /*
  * Type: bstADT
  * ------------
- * This is the abstract type for a binary search tree.
+ * A value of this type stands for one binary search tree.  What
+ * lies behind it is private to the implementation.
  */
 
 typedef struct bstCDT *bstADT;

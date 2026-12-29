@@ -4,15 +4,27 @@
  * Chapter 10, exercise 5.
  *
  * Linked-list implementation of the queue.h interface, extended
- * so that it supports priority queues.  The representation is
- * the one the book uses for its list-based queue (a chain of
- * cells with pointers to the first and the last cell); every
- * cell also records the priority of its element.
+ * so that it supports priority queues.  The code was written
+ * for this repository; it is a list of cells, like the book's
+ * list-based queue that the exercise asks to extend, but it is
+ * organised differently:
  *
- * Invariant: the cells are always in nondecreasing order of the
- * priority field.  Enqueue stores the lowest possible priority
- * (INT_MAX), so it can simply append in constant time and
- * clients that never call PriorityEnqueue get a plain FIFO queue.
+ * o The list always begins with an anchor cell that holds no
+ *   element.  Every real cell therefore has a predecessor, and
+ *   neither insertion nor removal has a special case for the
+ *   empty queue or for the front of the list.
+ *
+ * o The queue record points to the anchor and to the last cell
+ *   of the list (the anchor itself when the queue is empty)
+ *   and keeps the number of elements.
+ *
+ * o Every cell records the rank (priority number) of its
+ *   element, and the anchor has the smallest possible rank.
+ *
+ * Invariant: the ranks never decrease along the list.  Enqueue
+ * uses the largest possible rank (INT_MAX), so it appends in
+ * constant time, and clients that never call PriorityEnqueue
+ * get a plain first-in/first-out queue.
  */
 
 #include <stdio.h>
@@ -21,119 +33,125 @@
 #include "queue.h"
 
 /*
- * Type: cellT
- * -----------
- * One cell of the chain: the element, its priority and the
- * link to the next cell.
+ * Type: entryT
+ * ------------
+ * One cell of the list: the link to the following cell, the
+ * rank used to order the queue and the client's element.
  */
 
-typedef struct cellT {
-    queueElementT value;
-    int priority;
-    struct cellT *link;
-} cellT;
+typedef struct entryT {
+    struct entryT *next;
+    int rank;
+    queueElementT item;
+} entryT;
 
 /*
  * Type: queueCDT
  * --------------
- * The concrete queue: pointers to the first and last cells and
- * the number of cells.  When head is NULL the queue is empty
- * and tail is not meaningful.
+ * anchor  -- the cell in front of the first element
+ * last    -- the cell of the last element (anchor if none)
+ * count   -- number of elements
  */
 
 struct queueCDT {
-    cellT *head;
-    cellT *tail;
+    entryT *anchor;
+    entryT *last;
     int count;
 };
+
+/* Private function prototypes */
+
+static void InsertAfter(queueADT queue, entryT *where,
+                        queueElementT element, int rank);
 
 /* Exported entries */
 
 queueADT NewQueue(void)
 {
     queueADT queue;
+    entryT *anchor;
 
+    anchor = New(entryT *);
+    anchor->next = NULL;
+    anchor->rank = INT_MIN;
+    anchor->item = NULL;
     queue = New(queueADT);
-    queue->head = NULL;
-    queue->tail = NULL;
+    queue->anchor = queue->last = anchor;
     queue->count = 0;
     return (queue);
 }
 
 void FreeQueue(queueADT queue)
 {
-    cellT *cp, *next;
+    entryT *entry;
 
-    for (cp = queue->head; cp != NULL; cp = next) {
-        next = cp->link;
-        FreeBlock(cp);
+    while ((entry = queue->anchor) != NULL) {
+        queue->anchor = entry->next;
+        FreeBlock(entry);
     }
     FreeBlock(queue);
 }
 
 void Enqueue(queueADT queue, queueElementT element)
 {
-    cellT *cp;
-
-    cp = New(cellT *);
-    cp->value = element;
-    cp->priority = INT_MAX;
-    cp->link = NULL;
-    if (queue->head == NULL) {
-        queue->head = cp;
-    } else {
-        queue->tail->link = cp;
-    }
-    queue->tail = cp;
-    queue->count++;
+    InsertAfter(queue, queue->last, element, INT_MAX);
 }
 
 /*
  * Implementation notes: PriorityEnqueue
  * -------------------------------------
- * The new cell goes in front of the first cell whose priority
- * number is strictly greater, which keeps equal priorities in
- * arrival order.  The pointer pp walks along the "link" fields
- * (starting with the head field), so insertion at the front
- * needs no special case.  The tail pointer changes only when
- * the new cell becomes the last one.
+ * The new element belongs after the last cell whose rank is
+ * not greater than its own; going past the cells of equal rank
+ * is what keeps equal priorities in arrival order.  If the
+ * last cell of the list already qualifies, no search is
+ * needed.  Otherwise the search starts from the anchor, whose
+ * rank qualifies by definition, and is certain to stop before
+ * the end of the list.
  */
 
 void PriorityEnqueue(queueADT queue, queueElementT element,
                      int priority)
 {
-    cellT *cp, **pp;
+    entryT *where;
 
-    cp = New(cellT *);
-    cp->value = element;
-    cp->priority = priority;
-    pp = &queue->head;
-    while (*pp != NULL && (*pp)->priority <= priority) {
-        pp = &(*pp)->link;
+    where = queue->last;
+    if (where->rank > priority) {
+        where = queue->anchor;
+        while (where->next->rank <= priority) {
+            where = where->next;
+        }
     }
-    cp->link = *pp;
-    *pp = cp;
-    if (cp->link == NULL) queue->tail = cp;
-    queue->count++;
+    InsertAfter(queue, where, element, priority);
 }
+
+/*
+ * Implementation notes: Dequeue
+ * -----------------------------
+ * The cell after the anchor is unlinked.  If it was the last
+ * cell, the queue is now empty and the last pointer goes back
+ * to the anchor.
+ */
 
 queueElementT Dequeue(queueADT queue)
 {
-    queueElementT result;
-    cellT *cp;
+    entryT *front;
+    queueElementT item;
 
-    cp = queue->head;
-    if (cp == NULL) Error("Dequeue: queue is empty");
-    result = cp->value;
-    queue->head = cp->link;
-    FreeBlock(cp);
+    if (queue->count == 0) {
+        Error("Dequeue called on an empty queue");
+    }
+    front = queue->anchor->next;
+    queue->anchor->next = front->next;
+    if (queue->last == front) queue->last = queue->anchor;
     queue->count--;
-    return (result);
+    item = front->item;
+    FreeBlock(front);
+    return (item);
 }
 
 bool QueueIsEmpty(queueADT queue)
 {
-    return (queue->head == NULL);
+    return (queue->count == 0);
 }
 
 bool QueueIsFull(queueADT queue)
@@ -148,15 +166,40 @@ int QueueLength(queueADT queue)
 
 queueElementT GetQueueElement(queueADT queue, int index)
 {
-    cellT *cp;
-    int i;
+    entryT *entry;
 
     if (index < 0 || index >= queue->count) {
         Error("GetQueueElement: index out of range");
     }
-    cp = queue->head;
-    for (i = 0; i < index; i++) {
-        cp = cp->link;
+    entry = queue->anchor->next;
+    while (index-- > 0) {
+        entry = entry->next;
     }
-    return (cp->value);
+    return (entry->item);
+}
+
+/* Private functions */
+
+/*
+ * Function: InsertAfter
+ * Usage: InsertAfter(queue, where, element, rank);
+ * ------------------------------------------------
+ * Creates a cell for element with the given rank and links it
+ * into the list of queue right after the cell where, which may
+ * be the anchor.  The caller chooses where so that the ranks
+ * stay in order.
+ */
+
+static void InsertAfter(queueADT queue, entryT *where,
+                        queueElementT element, int rank)
+{
+    entryT *entry;
+
+    entry = New(entryT *);
+    entry->item = element;
+    entry->rank = rank;
+    entry->next = where->next;
+    where->next = entry;
+    if (where == queue->last) queue->last = entry;
+    queue->count++;
 }

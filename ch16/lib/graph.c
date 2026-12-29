@@ -1,80 +1,105 @@
 /*
  * File: graph.c
  * -------------
- * Implementation of the graph.h interface layered on the set
- * package, following the design the chapter describes: a graph is a
- * set of nodes and a set of arcs.  The package is simple rather than
- * fast: every question about the arcs of one node is answered by
- * scanning all the arcs of the graph.  (Exercise 13 replaces it with
- * adjacency lists.)
+ * Implementation of the graph.h interface for the Chapter 16
+ * solutions, written for this repository.  As in the chapter, the
+ * package is layered on the set package and aims at simplicity, not
+ * speed: the arcs of one node are found by looking at every arc of
+ * the graph.  (Exercise 13 replaces it with adjacency lists.)
  *
- * One detail differs from the chapter: each node and each arc
- * carries a serial number, and the sets are ordered by that number
- * instead of by address.  The elements of every set returned to the
- * client therefore appear in order of creation.
+ * The representation is the following.  Nodes and arcs are numbered
+ * in order of creation, and every graph threads its nodes on one
+ * chain and its arcs on another, both in that order.  The functions
+ * that answer questions about a node walk the chain of arcs.  The
+ * graph also keeps two sets, one with all its nodes and one with all
+ * its arcs, because that is what Nodes and Arcs must hand to the
+ * client.  All the sets given to the client are ordered by number,
+ * so their elements appear in order of creation and the output of
+ * the client programs is the same on every run.
  */
 
 #include <stdio.h>
 #include "genlib.h"
 #include "set.h"
-#include "foreach.h"
 #include "graph.h"
 
 /*
  * Type: graphCDT
  * --------------
- * The two sets, the client data, and the counters that supply the
- * serial numbers.
+ * everyNode, everyArc -- The sets returned by Nodes and Arcs
+ * oldestNode, newestNode -- Ends of the chain of nodes
+ * oldestArc, newestArc -- Ends of the chain of arcs
+ * nodeCount, arcCount -- How many of each exist, which is also the
+ *                        number given to the next one
+ * clientData -- The pointer stored by SetGraphData
  */
 
 struct graphCDT {
-    setADT nodes, arcs;
-    void *data;
-    int nextNodeSerial, nextArcSerial;
+    setADT everyNode, everyArc;
+    nodeADT oldestNode, newestNode;
+    arcADT oldestArc, newestArc;
+    int nodeCount, arcCount;
+    void *clientData;
 };
 
 /*
  * Type: nodeCDT
  * -------------
- * A node knows its graph and holds the visited flag and the client
- * data.  The connections are not stored here.
+ * A node knows the graph that owns it, its number, and the node
+ * created after it.  The connections are not stored in the node.
  */
 
 struct nodeCDT {
-    graphADT graph;
-    int serial;
-    bool visited;
-    void *data;
+    graphADT owner;
+    int number;
+    nodeADT laterNode;
+    bool marked;
+    void *clientData;
 };
 
 /*
  * Type: arcCDT
  * ------------
- * An arc records its two endpoints and the client data.
+ * An arc leads from the node source to the node target.
  */
 
 struct arcCDT {
-    nodeADT from, to;
-    int serial;
-    void *data;
+    nodeADT source, target;
+    int number;
+    arcADT laterArc;
+    void *clientData;
 };
+
+/*
+ * Type: arcEndT
+ * -------------
+ * Names one of the two ends of an arc.
+ */
+
+typedef enum { SourceEnd, TargetEnd } arcEndT;
 
 /* Private function prototypes */
 
-static int NodeCmpFn(const void *p1, const void *p2);
-static int ArcCmpFn(const void *p1, const void *p2);
+static void RequireOneGraph(nodeADT n1, nodeADT n2, string caller);
+static setADT ArcsWithEnd(nodeADT node, arcEndT end);
+static int CompareNodes(const void *p1, const void *p2);
+static int CompareArcs(const void *p1, const void *p2);
+static int CompareCreation(int number1, graphADT owner1,
+                           int number2, graphADT owner2);
 
-/* Exported entries */
+/* Exported entries: graphs */
 
 graphADT NewGraph(void)
 {
     graphADT graph;
 
     graph = New(graphADT);
-    graph->nodes = NewPtrSet(NodeCmpFn);
-    graph->arcs = NewPtrSet(ArcCmpFn);
-    graph->data = NULL;
-    graph->nextNodeSerial = graph->nextArcSerial = 0;
+    graph->everyNode = NewPtrSet(CompareNodes);
+    graph->everyArc = NewPtrSet(CompareArcs);
+    graph->oldestNode = graph->newestNode = NULL;
+    graph->oldestArc = graph->newestArc = NULL;
+    graph->nodeCount = graph->arcCount = 0;
+    graph->clientData = NULL;
     return (graph);
 }
 
@@ -83,39 +108,155 @@ void FreeGraph(graphADT graph)
     nodeADT node;
     arcADT arc;
 
-    foreach (arc in graph->arcs) FreeBlock(arc);
-    foreach (node in graph->nodes) FreeBlock(node);
-    FreeSet(graph->arcs);
-    FreeSet(graph->nodes);
+    FreeSet(graph->everyArc);
+    FreeSet(graph->everyNode);
+    while ((arc = graph->oldestArc) != NULL) {
+        graph->oldestArc = arc->laterArc;
+        FreeBlock(arc);
+    }
+    while ((node = graph->oldestNode) != NULL) {
+        graph->oldestNode = node->laterNode;
+        FreeBlock(node);
+    }
     FreeBlock(graph);
 }
+
+setADT Nodes(graphADT graph)
+{
+    return (graph->everyNode);
+}
+
+setADT Arcs(graphADT graph)
+{
+    return (graph->everyArc);
+}
+
+void SetGraphData(graphADT graph, void *data)
+{
+    graph->clientData = data;
+}
+
+void *GetGraphData(graphADT graph)
+{
+    return (graph->clientData);
+}
+
+/* Exported entries: nodes */
 
 nodeADT NewNode(graphADT graph)
 {
     nodeADT node;
 
     node = New(nodeADT);
-    node->graph = graph;
-    node->serial = graph->nextNodeSerial++;
-    node->visited = FALSE;
-    node->data = NULL;
-    AddPtrElement(graph->nodes, node);
+    node->owner = graph;
+    node->number = graph->nodeCount++;
+    node->laterNode = NULL;
+    node->marked = FALSE;
+    node->clientData = NULL;
+    if (graph->newestNode == NULL) {
+        graph->oldestNode = node;
+    } else {
+        graph->newestNode->laterNode = node;
+    }
+    graph->newestNode = node;
+    AddPtrElement(graph->everyNode, node);
     return (node);
 }
 
-arcADT NewArc(nodeADT n1, nodeADT n2)
+graphADT GetGraph(nodeADT node)
+{
+    return (node->owner);
+}
+
+/*
+ * Implementation notes: IsConnected, ConnectedNodes
+ * -------------------------------------------------
+ * Both functions walk the chain of arcs of the graph.  The set
+ * built by ConnectedNodes contains a node once even when several
+ * parallel arcs lead to it, because a set has no duplicates.
+ */
+
+bool IsConnected(nodeADT n1, nodeADT n2)
 {
     arcADT arc;
 
-    if (n1->graph != n2->graph) {
-        Error("NewArc: Nodes are in different graphs");
+    RequireOneGraph(n1, n2, "IsConnected");
+    arc = n1->owner->oldestArc;
+    while (arc != NULL && !(arc->source == n1 && arc->target == n2)) {
+        arc = arc->laterArc;
     }
+    return (arc != NULL);
+}
+
+setADT ConnectedNodes(nodeADT node)
+{
+    setADT neighbors;
+    arcADT arc;
+
+    neighbors = NewPtrSet(CompareNodes);
+    for (arc = node->owner->oldestArc; arc != NULL; arc = arc->laterArc) {
+        if (arc->source == node) AddPtrElement(neighbors, arc->target);
+    }
+    return (neighbors);
+}
+
+setADT ArcsFrom(nodeADT node)
+{
+    return (ArcsWithEnd(node, SourceEnd));
+}
+
+setADT ArcsTo(nodeADT node)
+{
+    return (ArcsWithEnd(node, TargetEnd));
+}
+
+void SetVisitedFlag(nodeADT node)
+{
+    node->marked = TRUE;
+}
+
+void ClearVisitedFlag(nodeADT node)
+{
+    node->marked = FALSE;
+}
+
+bool HasBeenVisited(nodeADT node)
+{
+    return (node->marked);
+}
+
+void SetNodeData(nodeADT node, void *data)
+{
+    node->clientData = data;
+}
+
+void *GetNodeData(nodeADT node)
+{
+    return (node->clientData);
+}
+
+/* Exported entries: arcs */
+
+arcADT NewArc(nodeADT n1, nodeADT n2)
+{
+    graphADT graph;
+    arcADT arc;
+
+    RequireOneGraph(n1, n2, "NewArc");
+    graph = n1->owner;
     arc = New(arcADT);
-    arc->from = n1;
-    arc->to = n2;
-    arc->serial = n1->graph->nextArcSerial++;
-    arc->data = NULL;
-    AddPtrElement(n1->graph->arcs, arc);
+    arc->source = n1;
+    arc->target = n2;
+    arc->number = graph->arcCount++;
+    arc->laterArc = NULL;
+    arc->clientData = NULL;
+    if (graph->newestArc == NULL) {
+        graph->oldestArc = arc;
+    } else {
+        graph->newestArc->laterArc = arc;
+    }
+    graph->newestArc = arc;
+    AddPtrElement(graph->everyArc, arc);
     return (arc);
 }
 
@@ -124,155 +265,100 @@ void Connect(nodeADT n1, nodeADT n2)
     (void) NewArc(n1, n2);
 }
 
-bool IsConnected(nodeADT n1, nodeADT n2)
-{
-    arcADT arc;
-    bool result;
-
-    if (n1->graph != n2->graph) {
-        Error("IsConnected: Nodes are in different graphs");
-    }
-    result = FALSE;
-    foreach (arc in n1->graph->arcs) {
-        if (arc->from == n1 && arc->to == n2) result = TRUE;
-    }
-    return (result);
-}
-
-setADT Nodes(graphADT graph)
-{
-    return (graph->nodes);
-}
-
-setADT ConnectedNodes(nodeADT node)
-{
-    setADT result;
-    arcADT arc;
-
-    result = NewPtrSet(NodeCmpFn);
-    foreach (arc in node->graph->arcs) {
-        if (arc->from == node) AddPtrElement(result, arc->to);
-    }
-    return (result);
-}
-
-setADT Arcs(graphADT graph)
-{
-    return (graph->arcs);
-}
-
-setADT ArcsFrom(nodeADT node)
-{
-    setADT result;
-    arcADT arc;
-
-    result = NewPtrSet(ArcCmpFn);
-    foreach (arc in node->graph->arcs) {
-        if (arc->from == node) AddPtrElement(result, arc);
-    }
-    return (result);
-}
-
-setADT ArcsTo(nodeADT node)
-{
-    setADT result;
-    arcADT arc;
-
-    result = NewPtrSet(ArcCmpFn);
-    foreach (arc in node->graph->arcs) {
-        if (arc->to == node) AddPtrElement(result, arc);
-    }
-    return (result);
-}
-
 nodeADT StartOfArc(arcADT arc)
 {
-    return (arc->from);
+    return (arc->source);
 }
 
 nodeADT EndOfArc(arcADT arc)
 {
-    return (arc->to);
-}
-
-graphADT GetGraph(nodeADT node)
-{
-    return (node->graph);
-}
-
-void SetVisitedFlag(nodeADT node)
-{
-    node->visited = TRUE;
-}
-
-void ClearVisitedFlag(nodeADT node)
-{
-    node->visited = FALSE;
-}
-
-bool HasBeenVisited(nodeADT node)
-{
-    return (node->visited);
-}
-
-void SetGraphData(graphADT graph, void *data)
-{
-    graph->data = data;
-}
-
-void *GetGraphData(graphADT graph)
-{
-    return (graph->data);
-}
-
-void SetNodeData(nodeADT node, void *data)
-{
-    node->data = data;
-}
-
-void *GetNodeData(nodeADT node)
-{
-    return (node->data);
+    return (arc->target);
 }
 
 void SetArcData(arcADT arc, void *data)
 {
-    arc->data = data;
+    arc->clientData = data;
 }
 
 void *GetArcData(arcADT arc)
 {
-    return (arc->data);
+    return (arc->clientData);
 }
 
 /* Private functions */
 
 /*
- * Functions: NodeCmpFn, ArcCmpFn
- * ------------------------------
- * Comparison functions for the sets of nodes and of arcs.  Nodes of
- * different graphs can meet in a client set, so the graph address
- * breaks ties between equal serial numbers.
+ * Function: RequireOneGraph
+ * Usage: RequireOneGraph(n1, n2, "FunctionName");
+ * -----------------------------------------------
+ * Stops the program with an error message if the two nodes do not
+ * belong to the same graph.
  */
 
-static int NodeCmpFn(const void *p1, const void *p2)
+static void RequireOneGraph(nodeADT n1, nodeADT n2, string caller)
 {
-    nodeADT n1, n2;
-
-    n1 = *((nodeADT *) p1);
-    n2 = *((nodeADT *) p2);
-    if (n1->serial != n2->serial) return ((n1->serial < n2->serial) ? -1 : 1);
-    return (((char *) n1->graph > (char *) n2->graph)
-            - ((char *) n1->graph < (char *) n2->graph));
+    if (n1->owner != n2->owner) {
+        Error("%s: the two nodes belong to different graphs", caller);
+    }
 }
 
-static int ArcCmpFn(const void *p1, const void *p2)
-{
-    arcADT a1, a2;
+/*
+ * Function: ArcsWithEnd
+ * Usage: set = ArcsWithEnd(node, end);
+ * ------------------------------------
+ * Returns a new set with the arcs of the graph that have the node
+ * at the given end: the arcs that leave it (SourceEnd) or the arcs
+ * that arrive at it (TargetEnd).
+ */
 
-    a1 = *((arcADT *) p1);
-    a2 = *((arcADT *) p2);
-    if (a1->serial != a2->serial) return ((a1->serial < a2->serial) ? -1 : 1);
-    return (((char *) a1->from->graph > (char *) a2->from->graph)
-            - ((char *) a1->from->graph < (char *) a2->from->graph));
+static setADT ArcsWithEnd(nodeADT node, arcEndT end)
+{
+    setADT chosen;
+    arcADT arc;
+    nodeADT endpoint;
+
+    chosen = NewPtrSet(CompareArcs);
+    for (arc = node->owner->oldestArc; arc != NULL; arc = arc->laterArc) {
+        endpoint = (end == SourceEnd) ? arc->source : arc->target;
+        if (endpoint == node) AddPtrElement(chosen, arc);
+    }
+    return (chosen);
+}
+
+/*
+ * Functions: CompareNodes, CompareArcs, CompareCreation
+ * -----------------------------------------------------
+ * The comparison functions of the sets of nodes and of arcs.  They
+ * order the elements by number.  A client may put nodes of several
+ * graphs into one set, and those can have equal numbers; the address
+ * of the graph then decides, so that two different elements never
+ * compare as equal.
+ */
+
+static int CompareNodes(const void *p1, const void *p2)
+{
+    nodeADT first = *((nodeADT *) p1);
+    nodeADT second = *((nodeADT *) p2);
+
+    return (CompareCreation(first->number, first->owner,
+                            second->number, second->owner));
+}
+
+static int CompareArcs(const void *p1, const void *p2)
+{
+    arcADT first = *((arcADT *) p1);
+    arcADT second = *((arcADT *) p2);
+
+    return (CompareCreation(first->number, first->source->owner,
+                            second->number, second->source->owner));
+}
+
+static int CompareCreation(int number1, graphADT owner1,
+                           int number2, graphADT owner2)
+{
+    if (number1 < number2) return (-1);
+    if (number1 > number2) return (+1);
+    if ((char *) owner1 < (char *) owner2) return (-1);
+    if ((char *) owner1 > (char *) owner2) return (+1);
+    return (0);
 }

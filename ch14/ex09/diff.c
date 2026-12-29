@@ -27,6 +27,10 @@
  * the subtrees u and v of the original expression instead of
  * copying them, which is safe because expression nodes are never
  * modified once they are created.
+ *
+ * A power with exponent 0 is the constant 1, so its derivative is
+ * simply 0.  Applying the general rule would produce the factor
+ * u ^ (0 - 1), which the evaluator cannot compute with integers.
  */
 
 expressionADT Differentiate(expressionADT exp, string var)
@@ -69,6 +73,7 @@ expressionADT Differentiate(expressionADT exp, string var)
             Error("The exponent of ^ must be an integer constant");
         }
         n = ExpInteger(v);
+        if (n == 0) return (NewIntegerExp(0));
         du = Differentiate(u, var);
         return (NewCompoundExp('*',
                     NewCompoundExp('*',

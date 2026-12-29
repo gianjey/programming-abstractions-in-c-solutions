@@ -36,6 +36,8 @@
 
 static bool ProcessLine(scannerADT scanner, stackADT operandStack);
 static bool ApplyOperator(char op, stackADT operandStack);
+static bool IsOperator(char op);
+static double Combine(char op, double left, double right);
 static void HelpCommand(void);
 static void ClearStack(stackADT operandStack);
 static void DisplayStack(stackADT operandStack);
@@ -93,17 +95,18 @@ static bool ProcessLine(scannerADT scanner, stackADT operandStack)
         if (isdigit((unsigned char) ch)) {
             Push(operandStack, StringToReal(token));
             computed = TRUE;
+        } else if (ch == 'Q') {
+            quit = TRUE;
+        } else if (ch == 'H') {
+            HelpCommand();
+        } else if (ch == 'C') {
+            ClearStack(operandStack);
+            computed = FALSE;
+        } else if (ch == 'S') {
+            DisplayStack(operandStack);
         } else if (isalpha((unsigned char) ch)) {
-            switch (ch) {
-              case 'Q': quit = TRUE; break;
-              case 'H': HelpCommand(); break;
-              case 'C': ClearStack(operandStack); computed = FALSE; break;
-              case 'S': DisplayStack(operandStack); break;
-              default:
-                printf("Unknown command: %s\n", token);
-                ok = FALSE;
-                break;
-            }
+            printf("Unknown command: %s\n", token);
+            ok = FALSE;
         } else {
             ok = ApplyOperator(ch, operandStack);
             computed = TRUE;
@@ -129,27 +132,49 @@ static bool ProcessLine(scannerADT scanner, stackADT operandStack)
 
 static bool ApplyOperator(char op, stackADT operandStack)
 {
-    double lhs, rhs, result;
+    double left, right;
 
-    if (op != '+' && op != '-' && op != '*' && op != '/') {
-        printf("Illegal operator %c\n", op);
+    if (!IsOperator(op)) {
+        printf("Unknown operator: %c\n", op);
         return (FALSE);
     }
     if (StackDepth(operandStack) < 2) {
         printf("The operator %c needs two operands on the stack\n", op);
         return (FALSE);
     }
-    rhs = Pop(operandStack);
-    lhs = Pop(operandStack);
-    result = 0;
-    switch (op) {
-      case '+': result = lhs + rhs; break;
-      case '-': result = lhs - rhs; break;
-      case '*': result = lhs * rhs; break;
-      case '/': result = lhs / rhs; break;
-    }
-    Push(operandStack, result);
+    right = Pop(operandStack);
+    left = Pop(operandStack);
+    Push(operandStack, Combine(op, left, right));
     return (TRUE);
+}
+
+/*
+ * Function: IsOperator
+ * Usage: if (IsOperator(op)) . . .
+ * --------------------------------
+ * Returns TRUE if op is one of the four arithmetic operators the
+ * calculator knows.
+ */
+
+static bool IsOperator(char op)
+{
+    return (op == '+' || op == '-' || op == '*' || op == '/');
+}
+
+/*
+ * Function: Combine
+ * Usage: value = Combine(op, left, right);
+ * ----------------------------------------
+ * Returns the result of the operation "left op right".  The
+ * caller guarantees that op is one of the four operators.
+ */
+
+static double Combine(char op, double left, double right)
+{
+    if (op == '+') return (left + right);
+    if (op == '-') return (left - right);
+    if (op == '*') return (left * right);
+    return (left / right);
 }
 
 /*
@@ -166,10 +191,10 @@ static void HelpCommand(void)
     printf("operands, for example:  1 2 3 * +\n");
     printf("The result stays on the stack for the next line.\n");
     printf("Commands:\n");
-    printf("  quit  -- Quit the program\n");
-    printf("  help  -- Display this help message\n");
-    printf("  clear -- Clear the calculator stack\n");
-    printf("  stack -- Display all values in the stack\n");
+    printf("  quit    leave the calculator\n");
+    printf("  help    show these instructions\n");
+    printf("  clear   remove every value from the stack\n");
+    printf("  stack   list the values on the stack\n");
 }
 
 /*
@@ -191,21 +216,23 @@ static void ClearStack(stackADT operandStack)
  * Usage: DisplayStack(operandStack);
  * ----------------------------------
  * Displays the values in the stack from the bottom to the top.
+ * GetStackElement counts from the top, so the bottom element is
+ * the one whose index is the depth of the stack minus one.
  */
 
 static void DisplayStack(stackADT operandStack)
 {
-    int i, depth;
+    int level;
 
-    printf("Stack: ");
-    depth = StackDepth(operandStack);
-    if (depth == 0) {
-        printf("empty\n");
-    } else {
-        for (i = depth - 1; i >= 0; i--) {
-            if (i < depth - 1) printf(", ");
-            printf("%g", GetStackElement(operandStack, i));
-        }
-        printf("\n");
+    level = StackDepth(operandStack);
+    if (level == 0) {
+        printf("Stack: empty\n");
+        return;
+    }
+    printf("Stack:");
+    while (level > 0) {
+        level--;
+        printf(" %g%s", GetStackElement(operandStack, level),
+               (level > 0) ? "," : "\n");
     }
 }

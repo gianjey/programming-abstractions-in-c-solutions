@@ -14,7 +14,11 @@
  * that gave the best time.  The answer depends on the machine and
  * the compiler, and it varies slightly from run to run.
  *
- * The Quicksort part follows the implementation in the chapter.
+ * Both sorting algorithms are written for this repository and
+ * work on index ranges of the one array.  The Quicksort part uses
+ * the first element of the range as its pivot, like the version
+ * in the chapter, but moves elements into a free slot instead of
+ * exchanging pairs.
  */
 
 #include <stdio.h>
@@ -44,9 +48,10 @@
  * Arrays with fewer elements than this value are sorted with
  * selection sort.  With a value of 2 or less the function is a
  * pure Quicksort.  On the machine used to develop this solution
- * the best time was obtained with values between 2 and 6, with
- * differences smaller than the variation between runs; larger
- * values were steadily slower.
+ * the best time was obtained with a different value in every run
+ * (4, 8 and 10 in three runs): from 2 to about 15 the differences
+ * are smaller than the variation between runs, and larger values
+ * were steadily slower.
  */
 
 static int crossover = 6;
@@ -54,8 +59,9 @@ static int crossover = 6;
 /* Function prototypes */
 
 void SortIntegerArray(int array[], int n);
-static void SelectionSort(int array[], int n);
-static int Partition(int array[], int n);
+static void SortRange(int array[], int first, int last);
+static void SelectionSort(int array[], int first, int last);
+static int Partition(int array[], int first, int last);
 static void RunRandomTests(void);
 static double TimeSort(int n);
 static double TimeRepetitions(int data[], int work[], int n,
@@ -97,83 +103,115 @@ int main(void)
  * Usage: SortIntegerArray(array, n);
  * ----------------------------------
  * This function sorts the first n elements of array into
- * increasing order.  If the array has fewer than crossover
- * elements, the function sorts it with selection sort.  Otherwise
- * it applies one step of Quicksort, partitioning the array and
- * calling itself on the two parts, each of which is again sorted
- * by whichever algorithm suits its size.
+ * increasing order with the hybrid strategy.  The work is done by
+ * SortRange, which is given the positions of the first and last
+ * elements.
  */
 
 void SortIntegerArray(int array[], int n)
 {
-    int boundary;
+    SortRange(array, 0, n - 1);
+}
 
-    if (n < 2) return;
-    if (n < crossover) {
-        SelectionSort(array, n);
+/*
+ * Function: SortRange
+ * Usage: SortRange(array, first, last);
+ * -------------------------------------
+ * This function sorts the elements of array in positions first
+ * to last, inclusive.  If the range has fewer than crossover
+ * elements, the function sorts it with selection sort.  Otherwise
+ * it applies one step of Quicksort, partitioning the range and
+ * calling itself on the two sides of the pivot, each of which is
+ * again sorted by whichever algorithm suits its size.
+ */
+
+static void SortRange(int array[], int first, int last)
+{
+    int size, pivotIndex;
+
+    size = last - first + 1;
+    if (size < 2) return;
+    if (size < crossover) {
+        SelectionSort(array, first, last);
     } else {
-        boundary = Partition(array, n);
-        SortIntegerArray(array, boundary);
-        SortIntegerArray(array + boundary + 1, n - boundary - 1);
+        pivotIndex = Partition(array, first, last);
+        SortRange(array, first, pivotIndex - 1);
+        SortRange(array, pivotIndex + 1, last);
     }
 }
 
 /*
  * Function: SelectionSort
- * Usage: SelectionSort(array, n);
- * -------------------------------
- * This function sorts the first n elements of array using the
- * selection sort algorithm.  The search for the smallest value
- * and the exchange are written in line, because the function is
- * called a very large number of times on tiny arrays and the
+ * Usage: SelectionSort(array, first, last);
+ * -----------------------------------------
+ * This function sorts the elements of array in positions first
+ * to last, inclusive, with a selection sort that fills the range
+ * from the back: each pass finds the largest value in the part
+ * not yet finished and exchanges it with the value at the end of
+ * that part.  Everything is written in line, because the function
+ * is called a very large number of times on tiny ranges and the
  * cost of extra procedure calls would distort the comparison.
  */
 
-static void SelectionSort(int array[], int n)
+static void SelectionSort(int array[], int first, int last)
 {
-    int lh, rh, i, tmp;
+    int end, i, largest, held;
 
-    for (lh = 0; lh < n - 1; lh++) {
-        rh = lh;
-        for (i = lh + 1; i < n; i++) {
-            if (array[i] < array[rh]) rh = i;
+    for (end = last; end > first; end--) {
+        largest = first;
+        for (i = first + 1; i <= end; i++) {
+            if (array[i] > array[largest]) largest = i;
         }
-        tmp = array[lh];
-        array[lh] = array[rh];
-        array[rh] = tmp;
+        held = array[end];
+        array[end] = array[largest];
+        array[largest] = held;
     }
 }
 
 /*
  * Function: Partition
- * Usage: boundary = Partition(array, n);
- * --------------------------------------
- * This function rearranges the elements of array around a pivot,
- * which is the value originally in position 0, and returns the
- * index at which the pivot ends up.  Every element to the left of
- * that index is smaller than the pivot, and every element to its
- * right is at least as large.
+ * Usage: pivotIndex = Partition(array, first, last);
+ * --------------------------------------------------
+ * This function rearranges the elements of array in positions
+ * first to last around a pivot, which is the value found in
+ * position first, and returns the index at which the pivot ends
+ * up.  Every element of the range before that index is smaller
+ * than the pivot, and every element after it is at least as
+ * large.
+ *
+ * The elements are moved without exchanges.  Taking the pivot
+ * out leaves a free slot at the left end.  The function looks
+ * leftward from the right end for a value smaller than the pivot
+ * and moves it into the slot, which frees the position it came
+ * from; then it looks rightward from the left end for a value
+ * that is not smaller than the pivot and moves that one into the
+ * new slot.  The two searches alternate, each resuming where it
+ * stopped, until every element has been examined once.  The slot
+ * that is free at that point has only smaller values before it
+ * and only values at least as large after it, so it is where the
+ * pivot belongs.
  */
 
-static int Partition(int array[], int n)
+static int Partition(int array[], int first, int last)
 {
-    int lh, rh, pivot, tmp;
+    int pivot, slot, up, down;
 
-    pivot = array[0];
-    lh = 1;
-    rh = n - 1;
+    pivot = array[first];
+    slot = first;
+    up = first + 1;
+    down = last;
     while (TRUE) {
-        while (lh < rh && array[rh] >= pivot) rh--;
-        while (lh < rh && array[lh] < pivot) lh++;
-        if (lh == rh) break;
-        tmp = array[lh];
-        array[lh] = array[rh];
-        array[rh] = tmp;
+        while (down >= up && array[down] >= pivot) down--;
+        if (down < up) break;
+        array[slot] = array[down];
+        slot = down--;
+        while (up <= down && array[up] < pivot) up++;
+        if (up > down) break;
+        array[slot] = array[up];
+        slot = up++;
     }
-    if (array[lh] >= pivot) return (0);
-    array[0] = array[lh];
-    array[lh] = pivot;
-    return (lh);
+    array[slot] = pivot;
+    return (slot);
 }
 
 /*

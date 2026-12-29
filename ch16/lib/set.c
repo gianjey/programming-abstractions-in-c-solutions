@@ -1,11 +1,17 @@
 /*
  * File: set.c
  * -----------
- * Implementation of the set.h interface.  The book stores the
- * elements in a binary search tree; this version keeps them in a
- * sorted dynamic array, which gives O(log N) membership tests by
- * binary search, O(N) insertion, and iteration in sorted order for
- * free.  That is more than adequate for the graphs of this chapter.
+ * Implementation of the set.h interface, written for this
+ * repository.  The book stores the elements in a binary search
+ * tree; this version keeps them in one block of memory, packed side
+ * by side in increasing order.  An element occupies a fixed number
+ * of bytes (the size of an int or of a pointer, depending on the
+ * class of the set), and the comparison function always receives
+ * the addresses of two such elements, so the same code serves both
+ * classes.  Membership tests use binary search and take O(log N)
+ * time; insertion and deletion move the elements that follow and
+ * take O(N) time; iteration in sorted order needs no work at all.
+ * That is more than adequate for the graphs of this chapter.
  */
 
 #include <stdio.h>
@@ -16,325 +22,344 @@
 #include "itertype.h"
 #include "set.h"
 
-#define InitialCapacity 8
-
 /*
- * Type: setElementT
- * -----------------
- * An element is either an integer or a pointer.
+ * Constant: StartingRoom
+ * ----------------------
+ * The number of elements for which a new set has room.
  */
 
-typedef union {
-    int intRep;
-    void *ptrRep;
-} setElementT;
+#define StartingRoom 8
 
 /*
  * Type: setCDT
  * ------------
- * The header makes the set a collection type.  The array elements
- * holds nElements values in increasing order according to cmpFn.
+ * header -- Makes the set a collection type (must come first)
+ * kind   -- Class of the set
+ * order  -- Comparison function
+ * width  -- Size of one element in bytes
+ * block  -- Storage for room elements, of which the first count
+ *           are in use and sorted
  */
 
 struct setCDT {
     iteratorHeaderT header;
-    setClassT class;
-    cmpFnT cmpFn;
-    setElementT *elements;
-    int nElements, capacity;
+    setClassT kind;
+    cmpFnT order;
+    int width;
+    char *block;
+    int count, room;
 };
 
 /* Private function prototypes */
 
-static setADT NewSet(setClassT class, cmpFnT cmpFn);
-static iteratorADT NewSetIterator(void *collection);
-static int FindElement(setADT set, setElementT element, bool *found);
-static void AddElement(setADT set, setElementT element);
-static void DeleteElement(setADT set, setElementT element);
-static void CheckCompatible(setADT s1, setADT s2, string fn);
+static setADT EmptySet(setClassT kind, cmpFnT order);
+static setADT EmptySetLike(setADT model);
+static iteratorADT SetIterator(void *collection);
+static char *Slot(setADT set, int index);
+static bool Search(setADT set, const void *ep, int *position);
+static bool Holds(setADT set, const void *ep);
+static void Insert(setADT set, const void *ep);
+static void Remove(setADT set, const void *ep);
+static void RequireClass(setADT set, setClassT kind, string caller);
+static void RequireSameType(setADT s1, setADT s2, string caller);
 
-/* Exported entries */
+/* Exported entries: creation and properties */
 
 setADT NewIntSet(void)
 {
-    return (NewSet(IntSet, IntCmpFn));
+    return (EmptySet(IntSet, IntCmpFn));
 }
 
 setADT NewPtrSet(cmpFnT cmpFn)
 {
-    return (NewSet(PtrSet, cmpFn));
+    return (EmptySet(PtrSet, cmpFn));
 }
 
 void FreeSet(setADT set)
 {
-    FreeBlock(set->elements);
+    FreeBlock(set->block);
     FreeBlock(set);
 }
 
 setClassT GetSetClass(setADT set)
 {
-    return (set->class);
+    return (set->kind);
 }
 
 cmpFnT GetCompareFunction(setADT set)
 {
-    return (set->cmpFn);
+    return (set->order);
 }
 
 int NElements(setADT set)
 {
-    return (set->nElements);
+    return (set->count);
 }
 
 bool SetIsEmpty(setADT set)
 {
-    return (set->nElements == 0);
+    return (set->count == 0);
 }
+
+/* Exported entries: elements */
 
 void AddIntElement(setADT set, int element)
 {
-    setElementT value;
-
-    if (set->class != IntSet) Error("AddIntElement: Set is not an integer set");
-    value.intRep = element;
-    AddElement(set, value);
+    RequireClass(set, IntSet, "AddIntElement");
+    Insert(set, &element);
 }
 
 void AddPtrElement(setADT set, void *element)
 {
-    setElementT value;
-
-    if (set->class != PtrSet) Error("AddPtrElement: Set is not a pointer set");
-    value.ptrRep = element;
-    AddElement(set, value);
+    RequireClass(set, PtrSet, "AddPtrElement");
+    Insert(set, &element);
 }
 
 void DeleteIntElement(setADT set, int element)
 {
-    setElementT value;
-
-    if (set->class != IntSet) {
-        Error("DeleteIntElement: Set is not an integer set");
-    }
-    value.intRep = element;
-    DeleteElement(set, value);
+    RequireClass(set, IntSet, "DeleteIntElement");
+    Remove(set, &element);
 }
 
 void DeletePtrElement(setADT set, void *element)
 {
-    setElementT value;
-
-    if (set->class != PtrSet) {
-        Error("DeletePtrElement: Set is not a pointer set");
-    }
-    value.ptrRep = element;
-    DeleteElement(set, value);
+    RequireClass(set, PtrSet, "DeletePtrElement");
+    Remove(set, &element);
 }
 
 bool IsIntElement(setADT set, int element)
 {
-    setElementT value;
-    bool found;
-
-    if (set->class != IntSet) Error("IsIntElement: Set is not an integer set");
-    value.intRep = element;
-    (void) FindElement(set, value, &found);
-    return (found);
+    RequireClass(set, IntSet, "IsIntElement");
+    return (Holds(set, &element));
 }
 
 bool IsPtrElement(setADT set, void *element)
 {
-    setElementT value;
-    bool found;
-
-    if (set->class != PtrSet) Error("IsPtrElement: Set is not a pointer set");
-    value.ptrRep = element;
-    (void) FindElement(set, value, &found);
-    return (found);
+    RequireClass(set, PtrSet, "IsPtrElement");
+    return (Holds(set, &element));
 }
+
+/* Exported entries: operations on whole sets */
 
 bool SetEqual(setADT s1, setADT s2)
 {
-    return (s1->nElements == s2->nElements && IsSubset(s1, s2));
+    if (s1->count != s2->count) return (FALSE);
+    return (IsSubset(s1, s2));
 }
 
 bool IsSubset(setADT s1, setADT s2)
 {
     int i;
-    bool found;
 
-    CheckCompatible(s1, s2, "IsSubset");
-    for (i = 0; i < s1->nElements; i++) {
-        (void) FindElement(s2, s1->elements[i], &found);
-        if (!found) return (FALSE);
+    RequireSameType(s1, s2, "IsSubset");
+    for (i = 0; i < s1->count; i++) {
+        if (!Holds(s2, Slot(s1, i))) return (FALSE);
     }
     return (TRUE);
 }
 
 setADT Union(setADT s1, setADT s2)
 {
-    setADT result;
+    setADT both;
     int i;
 
-    CheckCompatible(s1, s2, "Union");
-    result = NewSet(s1->class, s1->cmpFn);
-    for (i = 0; i < s1->nElements; i++) AddElement(result, s1->elements[i]);
-    for (i = 0; i < s2->nElements; i++) AddElement(result, s2->elements[i]);
-    return (result);
+    RequireSameType(s1, s2, "Union");
+    both = EmptySetLike(s1);
+    for (i = 0; i < s1->count; i++) {
+        Insert(both, Slot(s1, i));
+    }
+    for (i = 0; i < s2->count; i++) {
+        Insert(both, Slot(s2, i));
+    }
+    return (both);
 }
 
 setADT Intersection(setADT s1, setADT s2)
 {
-    setADT result;
+    setADT common;
     int i;
-    bool found;
 
-    CheckCompatible(s1, s2, "Intersection");
-    result = NewSet(s1->class, s1->cmpFn);
-    for (i = 0; i < s1->nElements; i++) {
-        (void) FindElement(s2, s1->elements[i], &found);
-        if (found) AddElement(result, s1->elements[i]);
+    RequireSameType(s1, s2, "Intersection");
+    common = EmptySetLike(s1);
+    for (i = 0; i < s1->count; i++) {
+        if (Holds(s2, Slot(s1, i))) Insert(common, Slot(s1, i));
     }
-    return (result);
+    return (common);
 }
 
 setADT SetDifference(setADT s1, setADT s2)
 {
-    setADT result;
+    setADT rest;
     int i;
-    bool found;
 
-    CheckCompatible(s1, s2, "SetDifference");
-    result = NewSet(s1->class, s1->cmpFn);
-    for (i = 0; i < s1->nElements; i++) {
-        (void) FindElement(s2, s1->elements[i], &found);
-        if (!found) AddElement(result, s1->elements[i]);
+    RequireSameType(s1, s2, "SetDifference");
+    rest = EmptySetLike(s1);
+    for (i = 0; i < s1->count; i++) {
+        if (!Holds(s2, Slot(s1, i))) Insert(rest, Slot(s1, i));
     }
-    return (result);
+    return (rest);
 }
 
 /* Private functions */
 
 /*
- * Function: NewSet
- * ----------------
- * Common constructor for both classes of set.
+ * Functions: EmptySet, EmptySetLike
+ * ---------------------------------
+ * EmptySet creates a set of the given class and order; EmptySetLike
+ * creates one of the same class and order as an existing set.
  */
 
-static setADT NewSet(setClassT class, cmpFnT cmpFn)
+static setADT EmptySet(setClassT kind, cmpFnT order)
 {
     setADT set;
 
     set = New(setADT);
-    EnableIteration(set, NewSetIterator);
-    set->class = class;
-    set->cmpFn = cmpFn;
-    set->capacity = InitialCapacity;
-    set->elements = NewArray(set->capacity, setElementT);
-    set->nElements = 0;
+    EnableIteration(set, SetIterator);
+    set->kind = kind;
+    set->order = order;
+    set->width = (kind == IntSet) ? sizeof (int) : sizeof (void *);
+    set->room = StartingRoom;
+    set->block = GetBlock(set->room * set->width);
+    set->count = 0;
     return (set);
 }
 
+static setADT EmptySetLike(setADT model)
+{
+    return (EmptySet(model->kind, model->order));
+}
+
 /*
- * Function: NewSetIterator
- * ------------------------
- * Builds the iterator for a set.  The array is already sorted, so
- * the elements are simply appended in order.
+ * Function: SetIterator
+ * ---------------------
+ * The function NewIterator calls for a set.  The elements are
+ * already in order, so they are handed over as they are.
  */
 
-static iteratorADT NewSetIterator(void *collection)
+static iteratorADT SetIterator(void *collection)
 {
     setADT set = collection;
     iteratorADT iterator;
     int i;
 
-    if (set->class == IntSet) {
-        iterator = NewIteratorList(sizeof (int), UnsortedFn);
-        for (i = 0; i < set->nElements; i++) {
-            AddToIteratorList(iterator, &set->elements[i].intRep);
-        }
-    } else {
-        iterator = NewIteratorList(sizeof (void *), UnsortedFn);
-        for (i = 0; i < set->nElements; i++) {
-            AddToIteratorList(iterator, &set->elements[i].ptrRep);
-        }
+    iterator = NewIteratorList(set->width, UnsortedFn);
+    for (i = 0; i < set->count; i++) {
+        AddToIteratorList(iterator, Slot(set, i));
     }
     return (iterator);
 }
 
 /*
- * Function: FindElement
- * ---------------------
- * Binary search.  The function returns the index of the element if
- * it is present (*found is TRUE) or the index at which it would have
- * to be inserted (*found is FALSE).
+ * Function: Slot
+ * Usage: ep = Slot(set, index);
+ * -----------------------------
+ * Returns the address of the element at the given position.
  */
 
-static int FindElement(setADT set, setElementT element, bool *found)
+static char *Slot(setADT set, int index)
 {
-    int lh, rh, mid, cmp;
+    return (set->block + index * set->width);
+}
 
-    lh = 0;
-    rh = set->nElements - 1;
-    while (lh <= rh) {
-        mid = (lh + rh) / 2;
-        if (set->class == IntSet) {
-            cmp = set->cmpFn(&element.intRep, &set->elements[mid].intRep);
+/*
+ * Function: Search
+ * Usage: if (Search(set, ep, &position)) . . .
+ * --------------------------------------------
+ * Looks for the element whose address is ep, by binary search.  If
+ * the set contains it, the function returns TRUE and stores its
+ * position; otherwise it returns FALSE and stores the position at
+ * which the element would have to be inserted.  The invariant of the
+ * loop is that every element before low is smaller than the one
+ * sought and every element from high on is larger.
+ */
+
+static bool Search(setADT set, const void *ep, int *position)
+{
+    int low, high, middle, sign;
+
+    low = 0;
+    high = set->count;
+    while (low < high) {
+        middle = low + (high - low) / 2;
+        sign = set->order(ep, Slot(set, middle));
+        if (sign == 0) {
+            *position = middle;
+            return (TRUE);
+        }
+        if (sign > 0) {
+            low = middle + 1;
         } else {
-            cmp = set->cmpFn(&element.ptrRep, &set->elements[mid].ptrRep);
-        }
-        if (cmp == 0) {
-            *found = TRUE;
-            return (mid);
-        }
-        if (cmp < 0) {
-            rh = mid - 1;
-        } else {
-            lh = mid + 1;
+            high = middle;
         }
     }
-    *found = FALSE;
-    return (lh);
+    *position = low;
+    return (FALSE);
 }
 
-static void AddElement(setADT set, setElementT element)
+static bool Holds(setADT set, const void *ep)
 {
-    setElementT *array;
-    int pos, i;
-    bool found;
+    int position;
 
-    pos = FindElement(set, element, &found);
-    if (found) return;
-    if (set->nElements == set->capacity) {
-        set->capacity *= 2;
-        array = NewArray(set->capacity, setElementT);
-        for (i = 0; i < set->nElements; i++) array[i] = set->elements[i];
-        FreeBlock(set->elements);
-        set->elements = array;
-    }
-    for (i = set->nElements; i > pos; i--) {
-        set->elements[i] = set->elements[i - 1];
-    }
-    set->elements[pos] = element;
-    set->nElements++;
+    return (Search(set, ep, &position));
 }
 
-static void DeleteElement(setADT set, setElementT element)
-{
-    int pos, i;
-    bool found;
+/*
+ * Functions: Insert, Remove
+ * -------------------------
+ * These functions add and delete the element whose address is ep.
+ * Adding an element that is present, or deleting one that is not,
+ * has no effect.  The block doubles in size when it is full.
+ */
 
-    pos = FindElement(set, element, &found);
-    if (!found) return;
-    for (i = pos; i < set->nElements - 1; i++) {
-        set->elements[i] = set->elements[i + 1];
+static void Insert(setADT set, const void *ep)
+{
+    char *larger, *place;
+    int position;
+
+    if (Search(set, ep, &position)) return;
+    if (set->count == set->room) {
+        larger = GetBlock(2 * set->room * set->width);
+        memcpy(larger, set->block, set->count * set->width);
+        FreeBlock(set->block);
+        set->block = larger;
+        set->room *= 2;
     }
-    set->nElements--;
+    place = Slot(set, position);
+    memmove(place + set->width, place, (set->count - position) * set->width);
+    memcpy(place, ep, set->width);
+    set->count++;
 }
 
-static void CheckCompatible(setADT s1, setADT s2, string fn)
+static void Remove(setADT set, const void *ep)
 {
-    if (s1->class != s2->class || s1->cmpFn != s2->cmpFn) {
-        Error("%s: Sets have different types", fn);
+    char *place;
+    int position;
+
+    if (!Search(set, ep, &position)) return;
+    place = Slot(set, position);
+    set->count--;
+    memmove(place, place + set->width, (set->count - position) * set->width);
+}
+
+/*
+ * Functions: RequireClass, RequireSameType
+ * ----------------------------------------
+ * Argument checks.  The first reports an error if the set is not of
+ * the class the calling function works on; the second if two sets
+ * that must be combined differ in class or in comparison function.
+ */
+
+static void RequireClass(setADT set, setClassT kind, string caller)
+{
+    if (set->kind != kind) {
+        Error("%s: this operation needs a set of %s", caller,
+              (kind == IntSet) ? "integers" : "pointers");
+    }
+}
+
+static void RequireSameType(setADT s1, setADT s2, string caller)
+{
+    if (s1->kind != s2->kind || s1->order != s2->order) {
+        Error("%s: the two sets are not of the same type", caller);
     }
 }

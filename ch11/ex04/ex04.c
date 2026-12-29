@@ -59,8 +59,8 @@ int main(void)
     DeleteSymbol(table, "three");
     Check("The table can be emptied", CountEntries(table) == 0);
 
-    /* With 1000 keys in 101 buckets every chain holds several cells, */
-    /* so the deletions hit the first, middle and last cells of chains. */
+    /* With 1000 keys in 101 buckets every chain holds several entries, */
+    /* so the deletions hit the first, middle and last entries of chains. */
 
     for (i = 0; i < NKeys; i++) {
         numbers[i] = i;

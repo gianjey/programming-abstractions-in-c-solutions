@@ -6,7 +6,8 @@
  * integers have a sign and can be subtracted.
  *
  * The digits are kept, as in the chapter, in a linked list with one
- * decimal digit per cell, units digit first.  That list represents
+ * decimal digit per cell, units digit first (the code that handles
+ * the list was written for this repository).  That list represents
  * only the absolute value; the sign is stored separately.  All the
  * arithmetic is done by private functions that work on lists of
  * digits, that is on nonnegative numbers, and the exported
@@ -23,16 +24,19 @@
 /*
  * Type: digitListT
  * ----------------
- * A list of decimal digits representing a nonnegative integer.  It
- * is either NULL, which stands for 0, or a cell holding a digit d
- * and a digitListT n, which stands for 10 * n + d.  Lists never
- * have leading zeros (the last cell never holds 0) and, like the
- * values they are part of, are never modified once built.
+ * A chain of decimal digits representing a nonnegative integer.
+ * The number 0 is the NULL pointer.  Any other number is a pointer
+ * to a cell whose value is low + 10 * (the number rest), so the
+ * units digit comes first.  The cell at the far end of the chain,
+ * which holds the most significant digit, never holds 0; Cell is
+ * the only function that allocates cells and it enforces this rule.
+ * Cells are never changed once they are part of a number, so
+ * numbers may share their high-order cells.
  */
 
 typedef struct digitCellT {
-    int finalDigit;
-    struct digitCellT *leadingDigits;
+    int low;
+    struct digitCellT *rest;
 } *digitListT;
 
 /*
@@ -52,6 +56,7 @@ struct bigIntCDT {
 /* Private function prototypes */
 
 static bigIntADT MakeBigInt(int sign, digitListT digits);
+static digitListT Cell(int low, digitListT rest);
 static digitListT UnsignedToDigits(unsigned u);
 static digitListT StringToDigits(string str);
 static string DigitsToString(digitListT n);
@@ -61,9 +66,6 @@ static digitListT SubtractDigits(digitListT n1, digitListT n2,
 static digitListT MultiplyDigits(digitListT n1, digitListT n2);
 static digitListT MultiplyByDigit(digitListT n, int digit, int carry);
 static int CompareDigits(digitListT n1, digitListT n2);
-static digitListT DigitCons(digitListT n, int digit);
-static digitListT LeadingDigits(digitListT n);
-static int FinalDigit(digitListT n);
 
 /* Exported entries */
 
@@ -182,79 +184,140 @@ static bigIntADT MakeBigInt(int sign, digitListT digits)
 }
 
 /*
+ * Function: Cell
+ * Usage: n = Cell(low, rest);
+ * ---------------------------
+ * Returns the number low + 10 * rest, where low is a digit.  When
+ * both parts are zero the result is the number zero itself, NULL,
+ * and no cell is allocated: this is what guarantees that chains
+ * have no leading zeros and that 0 is always NULL.
+ */
+
+static digitListT Cell(int low, digitListT rest)
+{
+    digitListT cp;
+
+    if (rest == NULL && low == 0) return (NULL);
+    cp = New(digitListT);
+    cp->rest = rest;
+    cp->low = low;
+    return (cp);
+}
+
+/*
  * Function: UnsignedToDigits
  * Usage: digits = UnsignedToDigits(u);
  * ------------------------------------
- * Returns the list of the decimal digits of u.
+ * Returns the chain of the decimal digits of u.  The first loop
+ * finds the weight of the leading digit, the largest power of 10
+ * that is not greater than u.  The second one extracts the digits
+ * from the leading one down, so that each of them goes in front of
+ * the chain built so far.
  */
 
 static digitListT UnsignedToDigits(unsigned u)
 {
-    if (u == 0) return (NULL);
-    return (DigitCons(UnsignedToDigits(u / 10), u % 10));
+    digitListT result;
+    unsigned weight;
+
+    weight = 1;
+    while (u / weight >= 10) weight *= 10;
+    result = NULL;
+    while (weight > 0) {
+        result = Cell((int) (u / weight % 10), result);
+        weight /= 10;
+    }
+    return (result);
 }
 
 /*
  * Function: StringToDigits
  * Usage: digits = StringToDigits(str);
  * ------------------------------------
- * Converts a string made only of digits into a digit list.  The
- * empty string has the value 0; the value of any other string is
- * 10 times the value of all its characters but the last, plus the
- * last digit.  Leading zeros in the string are dropped by DigitCons.
+ * Converts a string made only of digits into a chain of digits; any
+ * other character is an error (when there are several, the one
+ * reported is the last one in the string).  Reading the string from
+ * the left, every character is a digit of lower order than all
+ * those before it, so it goes in front of the chain.  Zeros at the
+ * beginning of the string leave no cell, and the empty string has
+ * the value 0.
  */
 
 static digitListT StringToDigits(string str)
 {
-    int len;
-    char ch;
+    digitListT result;
+    int i;
 
-    len = StringLength(str);
-    if (len == 0) return (NULL);
-    ch = str[len - 1];
-    if (!isdigit((unsigned char) ch)) {
-        Error("StringToBigInt: illegal digit %c", ch);
+    for (i = StringLength(str) - 1; i >= 0; i--) {
+        if (!isdigit((unsigned char) str[i])) {
+            Error("StringToBigInt: '%c' is not a decimal digit", str[i]);
+        }
     }
-    return (DigitCons(StringToDigits(SubString(str, 0, len - 2)),
-                      ch - '0'));
+    result = NULL;
+    for (i = 0; str[i] != '\0'; i++) {
+        result = Cell(str[i] - '0', result);
+    }
+    return (result);
 }
 
 /*
  * Function: DigitsToString
  * Usage: str = DigitsToString(digits);
  * ------------------------------------
- * Returns the decimal representation of a digit list.  The empty
- * list is displayed as 0.
+ * Returns the decimal representation of a chain of digits; the
+ * empty chain is displayed as 0.  The number of cells is the number
+ * of characters.  The cells are visited from the units up, so the
+ * buffer is filled backwards.
  */
 
 static string DigitsToString(digitListT n)
 {
-    string last;
+    digitListT cp;
+    string buffer;
+    int length;
 
-    last = CharToString(FinalDigit(n) + '0');
-    if (LeadingDigits(n) == NULL) return (last);
-    return (Concat(DigitsToString(LeadingDigits(n)), last));
+    if (n == NULL) return (CopyString("0"));
+    length = 0;
+    for (cp = n; cp != NULL; cp = cp->rest) length++;
+    buffer = GetBlock(length + 1);
+    buffer[length] = '\0';
+    for (cp = n; cp != NULL; cp = cp->rest) {
+        buffer[--length] = (char) ('0' + cp->low);
+    }
+    return (buffer);
 }
 
 /*
  * Function: AddDigits
  * Usage: sum = AddDigits(n1, n2, carry);
  * --------------------------------------
- * Returns n1 + n2 + carry, where carry is 0 or 1.  The final digit
- * of the result comes from the sum of the two final digits and the
- * carry; a sum of 10 or more produces a carry into the sum of the
- * leading digits, which is computed recursively.
+ * Returns n1 + n2 + carry, where carry is 0 or 1.  If there is no
+ * carry and one of the numbers has no more cells, the answer is
+ * what remains of the other, which is shared rather than copied.
+ * In every other case the low digits that exist are added to the
+ * carry; the units of that total are the low digit of the result
+ * and its tens are the carry for the sum of the remaining cells,
+ * which is computed recursively.
  */
 
 static digitListT AddDigits(digitListT n1, digitListT n2, int carry)
 {
-    int sum;
+    int total;
 
-    if (n1 == NULL && n2 == NULL && carry == 0) return (NULL);
-    sum = FinalDigit(n1) + FinalDigit(n2) + carry;
-    return (DigitCons(AddDigits(LeadingDigits(n1), LeadingDigits(n2),
-                                sum / 10),
-                      sum % 10));
+    if (carry == 0) {
+        if (n1 == NULL) return (n2);
+        if (n2 == NULL) return (n1);
+    }
+    total = carry;
+    if (n1 != NULL) {
+        total += n1->low;
+        n1 = n1->rest;
+    }
+    if (n2 != NULL) {
+        total += n2->low;
+        n2 = n2->rest;
+    }
+    return (Cell(total % 10, AddDigits(n1, n2, total / 10)));
 }
 
 /*
@@ -263,13 +326,13 @@ static digitListT AddDigits(digitListT n1, digitListT n2, int carry)
  * ---------------------------------------------
  * Returns n1 - n2 - borrow, where borrow is 0 or 1.  The caller
  * must guarantee that the result is not negative.  The function
- * follows the pencil-and-paper method: the final digit of n2 and
- * the borrow are taken away from the final digit of n1; if that
- * gives a negative digit, 10 is added to it and 1 is borrowed from
- * the leading digits, whose difference is computed recursively.
- * When nothing is left to subtract, the rest of n1 is the answer
- * and is shared rather than copied.  A difference shorter than n1
- * would end with zeros; DigitCons removes them.
+ * follows the pencil-and-paper method: the low digit of n2 (if n2
+ * still has one) and the borrow are taken away from the low digit
+ * of n1; if that gives a negative digit, 10 is added to it and 1 is
+ * borrowed from the remaining cells, whose difference is computed
+ * recursively.  When nothing is left to subtract, the rest of n1 is
+ * the answer and is shared rather than copied.  A difference
+ * shorter than n1 would end with zeros; Cell removes them.
  */
 
 static digitListT SubtractDigits(digitListT n1, digitListT n2,
@@ -279,34 +342,34 @@ static digitListT SubtractDigits(digitListT n1, digitListT n2,
 
     if (n2 == NULL && borrow == 0) return (n1);
     if (n1 == NULL) Error("SubtractDigits: negative result");
-    diff = FinalDigit(n1) - FinalDigit(n2) - borrow;
-    borrow = 0;
-    if (diff < 0) {
-        diff += 10;
-        borrow = 1;
+    diff = n1->low - borrow;
+    if (n2 != NULL) {
+        diff -= n2->low;
+        n2 = n2->rest;
     }
-    return (DigitCons(SubtractDigits(LeadingDigits(n1),
-                                     LeadingDigits(n2), borrow),
-                      diff));
+    borrow = (diff < 0) ? 1 : 0;
+    return (Cell(diff + 10 * borrow,
+                 SubtractDigits(n1->rest, n2, borrow)));
 }
 
 /*
  * Function: MultiplyDigits
  * Usage: product = MultiplyDigits(n1, n2);
  * ----------------------------------------
- * Returns n1 * n2.  If d is the final digit of n1 and m the number
- * formed by its leading digits, n1 * n2 = d * n2 + 10 * (m * n2);
- * the multiplication by 10 is the addition of a 0 digit in front
- * of the list.
+ * Returns n1 * n2.  A product with a zero factor is zero.
+ * Otherwise n1 is its low digit plus 10 times the rest of it, so
+ * the product is n2 times that digit, plus the product of n2 and
+ * the rest of n1 moved up one position by a cell holding 0.
  */
 
 static digitListT MultiplyDigits(digitListT n1, digitListT n2)
 {
-    if (n1 == NULL) return (NULL);
-    return (AddDigits(MultiplyByDigit(n2, FinalDigit(n1), 0),
-                      DigitCons(MultiplyDigits(LeadingDigits(n1), n2),
-                                0),
-                      0));
+    digitListT upper;
+
+    if (n1 == NULL || n2 == NULL) return (NULL);
+    upper = MultiplyDigits(n1->rest, n2);
+    return (AddDigits(MultiplyByDigit(n2, n1->low, 0),
+                      Cell(0, upper), 0));
 }
 
 /*
@@ -314,18 +377,20 @@ static digitListT MultiplyDigits(digitListT n1, digitListT n2)
  * Usage: product = MultiplyByDigit(n, digit, carry);
  * --------------------------------------------------
  * Returns n * digit + carry, where digit and carry are both
- * between 0 and 9.
+ * between 0 and 9.  Each cell is multiplied in turn and what
+ * exceeds one digit moves on to the next cell; past the last cell
+ * only the carry is left.  If digit is 0 every digit of the result
+ * comes out as 0 and Cell reduces it to NULL.
  */
 
 static digitListT MultiplyByDigit(digitListT n, int digit, int carry)
 {
-    int product;
+    int total;
 
-    if (n == NULL) return (DigitCons(NULL, carry));
-    product = FinalDigit(n) * digit + carry;
-    return (DigitCons(MultiplyByDigit(LeadingDigits(n), digit,
-                                      product / 10),
-                      product % 10));
+    if (n == NULL) return (Cell(carry, NULL));
+    total = n->low * digit + carry;
+    return (Cell(total % 10,
+                 MultiplyByDigit(n->rest, digit, total / 10)));
 }
 
 /*
@@ -334,60 +399,22 @@ static digitListT MultiplyByDigit(digitListT n, int digit, int carry)
  * -----------------------------------
  * Compares two nonnegative numbers and returns -1, 0 or +1 when n1
  * is less than, equal to or greater than n2.  The most significant
- * digits matter most, and they are at the far end of the lists, so
- * the leading digits are compared first (recursively); the final
- * digits are looked at only if the leading parts are equal.  When
- * one list is shorter, FinalDigit and LeadingDigits supply zeros
- * for its missing digits.
+ * digits matter most, and they are at the far end of the chains,
+ * so the remaining cells are compared first (recursively); the low
+ * digits are looked at only if the rest is equal.  When one chain
+ * ends before the other, the longer one is the larger number,
+ * because its remaining cells are a number that is not zero.
  */
 
 static int CompareDigits(digitListT n1, digitListT n2)
 {
     int cmp;
 
-    if (n1 == NULL && n2 == NULL) return (0);
-    cmp = CompareDigits(LeadingDigits(n1), LeadingDigits(n2));
+    if (n1 == NULL) return ((n2 == NULL) ? 0 : -1);
+    if (n2 == NULL) return (+1);
+    cmp = CompareDigits(n1->rest, n2->rest);
     if (cmp != 0) return (cmp);
-    if (FinalDigit(n1) < FinalDigit(n2)) return (-1);
-    if (FinalDigit(n1) > FinalDigit(n2)) return (+1);
+    if (n1->low < n2->low) return (-1);
+    if (n1->low > n2->low) return (+1);
     return (0);
-}
-
-/*
- * Function: DigitCons
- * Usage: n = DigitCons(leadingDigits, finalDigit);
- * ------------------------------------------------
- * Returns the number 10 * leadingDigits + finalDigit.  A zero is
- * never attached to the number 0: this is what guarantees that
- * lists have no leading zeros and that 0 is always NULL.
- */
-
-static digitListT DigitCons(digitListT n, int digit)
-{
-    digitListT cell;
-
-    if (n == NULL && digit == 0) return (NULL);
-    cell = New(digitListT);
-    cell->finalDigit = digit;
-    cell->leadingDigits = n;
-    return (cell);
-}
-
-/*
- * Functions: LeadingDigits, FinalDigit
- * Usage: prefix = LeadingDigits(n);
- *        last = FinalDigit(n);
- * ------------------------------------
- * These functions return n / 10 and n % 10.  They accept NULL,
- * whose leading digits and final digit are both zero.
- */
-
-static digitListT LeadingDigits(digitListT n)
-{
-    return ((n == NULL) ? NULL : n->leadingDigits);
-}
-
-static int FinalDigit(digitListT n)
-{
-    return ((n == NULL) ? 0 : n->finalDigit);
 }

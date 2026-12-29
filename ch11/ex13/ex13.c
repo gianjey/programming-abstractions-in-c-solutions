@@ -237,12 +237,9 @@ static void TestCaseInsensitiveKeys(void)
 
 static int IntCmpFn(const void *p1, const void *p2)
 {
-    int v1, v2;
+    const int *a = p1, *b = p2;
 
-    v1 = *(int *) p1;
-    v2 = *(int *) p2;
-    if (v1 == v2) return (0);
-    return ((v1 < v2) ? -1 : +1);
+    return ((*a > *b) - (*a < *b));
 }
 
 static int IntHashFn(const void *key, int nBuckets)

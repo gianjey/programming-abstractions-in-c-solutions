@@ -14,7 +14,7 @@ PROGRAMS = ex01 ex02 ex03 ex04prog ex05prog ex06 ex07 ex08prog \
 
 LIB = ../cslib/libcs.a
 
-# The tree-based set package of the book and what it is built on
+# The tree-based set package (the set.h of the book) and what it is built on
 ITER = setlib/cmpfn.c setlib/iterator.c
 SET = $(ITER) setlib/bst.c setlib/set.c
 SCAN = setlib/scanadt.c

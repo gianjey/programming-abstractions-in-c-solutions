@@ -2,6 +2,8 @@
 
 # Programming Abstractions in C - solutions
 
+<img src="images/cover.jpg" alt="Cover of Programming Abstractions in C" width="220" align="right">
+
 Solutions to the review questions and programming exercises of Eric S. Roberts,
 *Programming Abstractions in C: A Second Course in Computer Science*
 (Addison-Wesley, 1997), all 17 chapters, including the last one on Java.
@@ -44,8 +46,20 @@ Each `chNN` folder contains:
 Chapters 1-16 are in C and use the book's library, in `cslib/` (`genlib`,
 `simpio`, `strlib`, `random`, `exception`, `graphics`). Where an exercise extends
 a module of the book (scanner, stack, queue, editor buffer, symbol table, set,
-graph...), the module was rewritten here with the book's interface names; every
+graph...), the module was written anew here, with its own implementation behind
+the book's interface names; every
 chapter folder is self-contained. Chapter 17 is in Java.
+
+## Gallery
+
+Pictures produced by some of the solutions (drawn from the programs' own output).
+
+| | | |
+|---|---|---|
+| ![Fractal coastline](images/ch05-coastline.png)<br>Fractal coastline - [ch05/ex12.c](ch05/ex12.c) | ![Recursive tree](images/ch05-tree.png)<br>Recursive tree - [ch05/ex13.c](ch05/ex13.c) | ![Ruler](images/ch05-ruler.png)<br>Ruler - [ch05/ex11.c](ch05/ex11.c) |
+| ![Solved maze](images/ch06-maze.png)<br>Maze with its solution path - [ch06/ex05.c](ch06/ex05.c) | ![Plot of sin](images/ch11-plot.png)<br>Plot of sin(x) - [ch11/ex09.c](ch11/ex09.c) | ![Binary search tree](images/ch13-bst.png)<br>Binary search tree diagram - [ch13/ex10](ch13/ex10) |
+| ![House](images/ch17-house.png)<br>House - [ch17/ex05](ch17/ex05) | ![Rainbow](images/ch17-rainbow.png)<br>Rainbow - [ch17/ex06](ch17/ex06) | ![Koch snowflake](images/ch17-snowflake.png)<br>Koch snowflake - [ch17/ex09](ch17/ex09) |
+| ![Random maze](images/ch17-maze.png)<br>Random maze generator - [ch17/ex14](ch17/ex14) | | |
 
 ## Build
 
@@ -68,12 +82,21 @@ Chapter 17 needs a JDK: `cd ch17 && make` compiles, `make test` runs its tests.
   tests against a reference model. The chapter READMEs say what was run.
 - Chapter 17 compiles with `javac -Xlint:all` on JDK 21 with no warnings and its
   tests pass.
+- After they were written, every chapter was reviewed a second time against the
+  book, independently of its author: answers and solutions were re-read against
+  the pages, programs re-run and non-trivial ones re-tested with new checks. The
+  errors found were fixed.
+- A last pass compared the code with the book's program listings and replaced
+  with independent implementations whatever followed them too closely (the
+  supporting modules above all); each replacement was checked by running the old
+  and the new program on the same inputs and comparing the output.
 
 ## Things to know
 
+- **Cover.** The cover image is a small reproduction of the book cover, shown only to identify the book; it belongs to its publisher and is not covered by this repository's license.
 - **Graphics.** `cslib/graphics.c` writes a PostScript file, `graphics.ps`,
   instead of opening a window. Graphics exercises were checked by reading the
-  coordinates in that file, not by looking at a rendered picture.
+  coordinates in that file; the pictures in the gallery were converted from it.
 - **Input.** The library's `GetInteger`/`GetReal` ask again forever when the
   input ends, so piped input must supply every value a program asks for.
 - **Java.** Applets no longer run on current JDKs. The chapter 17 "applets" are
@@ -85,7 +108,9 @@ Chapter 17 needs a JDK: `cd ch17 && make` compiles, `make test` runs its tests.
 - **Platform.** Everything was built and run on Windows only (32-bit `long`).
 - **Limits.** These are our own solutions, not the publisher's; a few figures in
   the scanned book were hard to read (noted in the chapter READMEs concerned).
-  The proofs and written answers were not reviewed by a second reader.
+  What remains close to the book is what the exercises themselves prescribe:
+  interface names and prototypes, the prompts and output of the sample runs, and
+  a few very short functions. Some error messages differ from the book's.
 
 ## Credits and license
 

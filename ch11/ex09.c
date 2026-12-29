@@ -39,7 +39,6 @@ typedef double (*doubleFnT)(double);
 
 void PlotFunction(doubleFnT fn, double xmin, double xmax,
                   double ymin, double ymax);
-static void DrawLineTo(double x, double y);
 
 /* Main program */
 
@@ -58,14 +57,19 @@ int main(void)
  * scaled so that xmin and xmax correspond to the left and right
  * edges of the graphics window and ymin and ymax to its bottom and
  * top edges.  The curve is approximated by NSteps straight
- * segments.  Parts of the curve whose value is outside the range
- * from ymin to ymax fall outside the window.
+ * segments that join NSteps + 1 points evenly spaced along the x
+ * axis: the function computes the window coordinates (wx, wy) of
+ * each point, moves the pen to the first one and draws a line to
+ * each of the others (DrawLine takes displacements, hence the
+ * subtraction of the current pen position).  Parts of the curve
+ * whose value is outside the range from ymin to ymax fall outside
+ * the window.
  */
 
 void PlotFunction(doubleFnT fn, double xmin, double xmax,
                   double ymin, double ymax)
 {
-    double x, xScale, yScale;
+    double x, wx, wy, xScale, yScale;
     int i;
 
     if (xmax <= xmin || ymax <= ymin) {
@@ -73,22 +77,14 @@ void PlotFunction(doubleFnT fn, double xmin, double xmax,
     }
     xScale = GetWindowWidth() / (xmax - xmin);
     yScale = GetWindowHeight() / (ymax - ymin);
-    MovePen(0, (fn(xmin) - ymin) * yScale);
-    for (i = 1; i <= NSteps; i++) {
+    for (i = 0; i <= NSteps; i++) {
         x = xmin + i * (xmax - xmin) / NSteps;
-        DrawLineTo((x - xmin) * xScale, (fn(x) - ymin) * yScale);
+        wx = (x - xmin) * xScale;
+        wy = (fn(x) - ymin) * yScale;
+        if (i == 0) {
+            MovePen(wx, wy);
+        } else {
+            DrawLine(wx - GetCurrentX(), wy - GetCurrentY());
+        }
     }
-}
-
-/*
- * Function: DrawLineTo
- * Usage: DrawLineTo(x, y);
- * ------------------------
- * Draws a line from the current position of the pen to the point
- * (x, y), given in absolute window coordinates.
- */
-
-static void DrawLineTo(double x, double y)
-{
-    DrawLine(x - GetCurrentX(), y - GetCurrentY());
 }

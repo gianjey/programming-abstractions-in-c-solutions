@@ -2,11 +2,18 @@
  * File: graph.c (expandable adjacency matrix version)
  * ---------------------------------------------------
  * Chapter 16, exercise 3.  This file implements the preliminary
- * graph.h interface using an adjacency matrix that has no fixed
- * limit on the number of nodes.  The matrix is a dynamic array of
- * rows, each of which is itself a dynamic array of Boolean values;
- * when a new node does not fit, the capacity is doubled and every
- * row is reallocated.
+ * graph.h interface with an adjacency matrix that has no fixed
+ * limit on the number of nodes.  As the exercise asks, the matrix
+ * is a dynamic array whose elements are themselves dynamic arrays:
+ * an array of rows, each row an array of Boolean values.
+ *
+ * The matrix is kept square.  Its side is the number of nodes for
+ * which there is room, not the number of nodes that exist, so that
+ * most calls to NewNode find a free row and column waiting.  When
+ * there is none, the side is doubled: every existing row is extended
+ * in place and new rows are added below.  The entries that do not
+ * yet correspond to a pair of existing nodes are always FALSE, so a
+ * new node starts with no connections without any further work.
  */
 
 #include <stdio.h>
@@ -14,64 +21,60 @@
 #include "graph.h"
 
 /*
- * Constant: InitialCapacity
- * -------------------------
- * The number of nodes for which a new graph has room.  It is kept
- * small so that even modest tests exercise the expansion code.
+ * Constant: FirstSide
+ * -------------------
+ * The side of the matrix of a new graph.  It is kept small so that
+ * even modest tests exercise the expansion code.
  */
 
-#define InitialCapacity 4
-
-/*
- * Type: nodeCDT
- * -------------
- * A node records its graph and the number of its row and column in
- * the adjacency matrix.
- */
-
-struct nodeCDT {
-    graphADT graph;
-    int index;
-};
+#define FirstSide 4
 
 /*
  * Type: graphCDT
  * --------------
- * The graph has room for capacity nodes, of which nNodes exist.
- * The array nodes holds pointers to separately allocated node
- * records rather than the records themselves, because a nodeADT
- * given to the client must stay valid when the array is expanded.
- * The entry matrix[i][j] is TRUE when there is an arc from node i
- * to node j; the matrix always has capacity rows of capacity
- * elements.
+ * members -- Array of side pointers to the nodes, of which the
+ *            first population are in use; the nodes are allocated
+ *            one by one, because a nodeADT given to the client must
+ *            stay valid when the arrays are replaced
+ * linked  -- The matrix: linked[r][c] is TRUE when an arc goes from
+ *            the node in position r to the node in position c
  */
 
 struct graphCDT {
-    nodeADT *nodes;
-    bool **matrix;
-    int nNodes, capacity;
+    nodeADT *members;
+    bool **linked;
+    int population, side;
+};
+
+/*
+ * Type: nodeCDT
+ * -------------
+ * A node knows its graph and its position, which selects its row
+ * and its column of the matrix.
+ */
+
+struct nodeCDT {
+    graphADT home;
+    int position;
 };
 
 /* Private function prototypes */
 
-static void ExpandGraph(graphADT graph);
-static bool *NewRow(int size);
+static void Enlarge(graphADT graph, int newSide);
+static bool *WidenedRow(bool *row, int oldSide, int newSide);
+static bool *Entry(nodeADT n1, nodeADT n2, string caller);
 
 /* Exported entries */
 
 graphADT NewGraph(void)
 {
     graphADT graph;
-    int i;
 
     graph = New(graphADT);
-    graph->capacity = InitialCapacity;
-    graph->nodes = NewArray(graph->capacity, nodeADT);
-    graph->matrix = NewArray(graph->capacity, bool *);
-    for (i = 0; i < graph->capacity; i++) {
-        graph->matrix[i] = NewRow(graph->capacity);
-    }
-    graph->nNodes = 0;
+    graph->members = NULL;
+    graph->linked = NULL;
+    graph->population = graph->side = 0;
+    Enlarge(graph, FirstSide);
     return (graph);
 }
 
@@ -79,87 +82,99 @@ nodeADT NewNode(graphADT graph)
 {
     nodeADT node;
 
-    if (graph->nNodes == graph->capacity) ExpandGraph(graph);
+    if (graph->population == graph->side) {
+        Enlarge(graph, 2 * graph->side);
+    }
     node = New(nodeADT);
-    node->graph = graph;
-    node->index = graph->nNodes;
-    graph->nodes[graph->nNodes++] = node;
+    node->home = graph;
+    node->position = graph->population;
+    graph->members[graph->population] = node;
+    graph->population++;
     return (node);
 }
 
 void Connect(nodeADT n1, nodeADT n2)
 {
-    if (n1->graph != n2->graph) {
-        Error("Connect: Nodes are in different graphs");
-    }
-    n1->graph->matrix[n1->index][n2->index] = TRUE;
+    *Entry(n1, n2, "Connect") = TRUE;
 }
 
 bool IsConnected(nodeADT n1, nodeADT n2)
 {
-    if (n1->graph != n2->graph) {
-        Error("IsConnected: Nodes are in different graphs");
-    }
-    return (n1->graph->matrix[n1->index][n2->index]);
+    return (*Entry(n1, n2, "IsConnected"));
 }
 
 /* Private functions */
 
 /*
- * Function: ExpandGraph
- * Usage: ExpandGraph(graph);
- * --------------------------
- * Doubles the capacity of the graph.  The function allocates a
- * larger array of nodes and a larger matrix, copies the existing
- * connections into the upper left corner of the new matrix (the
- * rest of which NewRow has set to FALSE), and frees the old storage.
+ * Function: Enlarge
+ * Usage: Enlarge(graph, newSide);
+ * -------------------------------
+ * Gives the graph room for newSide nodes.  The function replaces
+ * the array of nodes and the array of rows by longer ones, widens
+ * the rows that exist, and creates the missing rows.  It also serves
+ * to build the first matrix, when the old side is 0.
  */
 
-static void ExpandGraph(graphADT graph)
+static void Enlarge(graphADT graph, int newSide)
 {
-    nodeADT *newNodes;
-    bool **newMatrix;
-    int i, j, newCapacity;
+    nodeADT *members;
+    bool **rows;
+    int r;
 
-    newCapacity = 2 * graph->capacity;
-    newNodes = NewArray(newCapacity, nodeADT);
-    for (i = 0; i < graph->nNodes; i++) {
-        newNodes[i] = graph->nodes[i];
+    members = NewArray(newSide, nodeADT);
+    rows = NewArray(newSide, bool *);
+    for (r = 0; r < graph->population; r++) {
+        members[r] = graph->members[r];
     }
-    newMatrix = NewArray(newCapacity, bool *);
-    for (i = 0; i < newCapacity; i++) {
-        newMatrix[i] = NewRow(newCapacity);
+    for (r = 0; r < newSide; r++) {
+        rows[r] = WidenedRow((r < graph->side) ? graph->linked[r] : NULL,
+                             graph->side, newSide);
     }
-    for (i = 0; i < graph->nNodes; i++) {
-        for (j = 0; j < graph->nNodes; j++) {
-            newMatrix[i][j] = graph->matrix[i][j];
-        }
+    if (graph->side > 0) {
+        FreeBlock(graph->members);
+        FreeBlock(graph->linked);
     }
-    for (i = 0; i < graph->capacity; i++) {
-        FreeBlock(graph->matrix[i]);
-    }
-    FreeBlock(graph->matrix);
-    FreeBlock(graph->nodes);
-    graph->nodes = newNodes;
-    graph->matrix = newMatrix;
-    graph->capacity = newCapacity;
+    graph->members = members;
+    graph->linked = rows;
+    graph->side = newSide;
 }
 
 /*
- * Function: NewRow
- * Usage: row = NewRow(size);
- * --------------------------
- * Allocates a matrix row of the given size with every element FALSE.
+ * Function: WidenedRow
+ * Usage: row = WidenedRow(row, oldSide, newSide);
+ * -----------------------------------------------
+ * Returns a row of newSide elements that begins with the oldSide
+ * elements of the given row and continues with FALSE values.  The
+ * old row is freed.  If row is NULL, the result is a new row in
+ * which every element is FALSE.
  */
 
-static bool *NewRow(int size)
+static bool *WidenedRow(bool *row, int oldSide, int newSide)
 {
-    bool *row;
-    int i;
+    bool *wider;
+    int c;
 
-    row = NewArray(size, bool);
-    for (i = 0; i < size; i++) {
-        row[i] = FALSE;
+    wider = NewArray(newSide, bool);
+    for (c = 0; c < newSide; c++) {
+        wider[c] = (row != NULL && c < oldSide) ? row[c] : FALSE;
     }
-    return (row);
+    if (row != NULL) FreeBlock(row);
+    return (wider);
+}
+
+/*
+ * Function: Entry
+ * Usage: ep = Entry(n1, n2, "FunctionName");
+ * ------------------------------------------
+ * Returns the address of the matrix element that records whether an
+ * arc goes from n1 to n2, after checking on behalf of the calling
+ * function that both nodes are in the same graph.
+ */
+
+static bool *Entry(nodeADT n1, nodeADT n2, string caller)
+{
+    if (n1->home != n2->home) {
+        Error("%s: the two nodes belong to different graphs", caller);
+    }
+    return (&n1->home->linked[n1->position][n2->position]);
 }

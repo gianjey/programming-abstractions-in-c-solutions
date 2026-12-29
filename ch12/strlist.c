@@ -17,7 +17,7 @@
 /* Private function prototypes */
 
 static listADT ReadListElements(scannerADT scanner);
-static void RecDisplayList(listADT list);
+static void ShowElements(listADT list, string before);
 
 /* Exported entries */
 
@@ -52,11 +52,19 @@ listADT GetList(void)
     return (list);
 }
 
+/*
+ * Implementation notes: DisplayStringList
+ * ---------------------------------------
+ * The first element is written right after the parenthesis and
+ * each of the others after a space; ShowElements takes the text
+ * that goes before an element as its second argument.
+ */
+
 void DisplayStringList(listADT list)
 {
-    printf("(");
-    RecDisplayList(list);
-    printf(")\n");
+    putchar('(');
+    ShowElements(list, "");
+    puts(")");
 }
 
 /* Private functions */
@@ -87,17 +95,18 @@ static listADT ReadListElements(scannerADT scanner)
 }
 
 /*
- * Function: RecDisplayList
- * Usage: RecDisplayList(list);
- * ----------------------------
- * Displays the elements of a list of strings, with a space between
- * consecutive elements but none before the first or after the last.
+ * Function: ShowElements
+ * Usage: ShowElements(list, before);
+ * ----------------------------------
+ * Writes the elements of a list of strings on one line.  The string
+ * before is written in front of the first of them and a space in
+ * front of every later one, which the recursive call sees as the
+ * first element of the tail.
  */
 
-static void RecDisplayList(listADT list)
+static void ShowElements(listADT list, string before)
 {
     if (list == NULL) return;
-    printf("%s", (string) ListHead(list));
-    if (ListTail(list) != NULL) printf(" ");
-    RecDisplayList(ListTail(list));
+    printf("%s%s", before, (string) ListHead(list));
+    ShowElements(ListTail(list), " ");
 }

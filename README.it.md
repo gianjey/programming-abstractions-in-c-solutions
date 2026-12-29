@@ -2,6 +2,8 @@
 
 # Programming Abstractions in C - soluzioni
 
+<img src="images/cover.jpg" alt="Copertina di Programming Abstractions in C" width="220" align="right">
+
 Soluzioni alle domande di ripasso e agli esercizi di programmazione di
 Eric S. Roberts, *Programming Abstractions in C: A Second Course in Computer
 Science* (Addison-Wesley, 1997): tutti i 17 capitoli, compreso l'ultimo su Java.
@@ -47,9 +49,20 @@ Ogni cartella `chNN` contiene:
 I capitoli 1-16 sono in C e usano la libreria del libro, in `cslib/` (`genlib`,
 `simpio`, `strlib`, `random`, `exception`, `graphics`). Dove un esercizio estende
 un modulo del libro (scanner, pila, coda, buffer dell'editor, tabella dei
-simboli, insieme, grafo...), il modulo è stato riscritto qui con i nomi
-dell'interfaccia del libro; ogni cartella di capitolo è autonoma. Il capitolo 17
+simboli, insieme, grafo...), il modulo è stato scritto qui da zero, con una
+sua implementazione dietro i nomi dell'interfaccia del libro; ogni cartella di capitolo è autonoma. Il capitolo 17
 è in Java.
+
+## Galleria
+
+Immagini prodotte da alcune delle soluzioni (ricavate dall'output dei programmi stessi).
+
+| | | |
+|---|---|---|
+| ![Fractal coastline](images/ch05-coastline.png)<br>Linea di costa frattale - [ch05/ex12.c](ch05/ex12.c) | ![Recursive tree](images/ch05-tree.png)<br>Albero ricorsivo - [ch05/ex13.c](ch05/ex13.c) | ![Ruler](images/ch05-ruler.png)<br>Righello - [ch05/ex11.c](ch05/ex11.c) |
+| ![Solved maze](images/ch06-maze.png)<br>Labirinto con il percorso di soluzione - [ch06/ex05.c](ch06/ex05.c) | ![Plot of sin](images/ch11-plot.png)<br>Grafico di sin(x) - [ch11/ex09.c](ch11/ex09.c) | ![Binary search tree](images/ch13-bst.png)<br>Diagramma di un albero binario di ricerca - [ch13/ex10](ch13/ex10) |
+| ![House](images/ch17-house.png)<br>Casa - [ch17/ex05](ch17/ex05) | ![Rainbow](images/ch17-rainbow.png)<br>Arcobaleno - [ch17/ex06](ch17/ex06) | ![Koch snowflake](images/ch17-snowflake.png)<br>Fiocco di neve di Koch - [ch17/ex09](ch17/ex09) |
+| ![Random maze](images/ch17-maze.png)<br>Generatore casuale di labirinti - [ch17/ex14](ch17/ex14) | | |
 
 ## Compilazione
 
@@ -74,12 +87,23 @@ test.
   capitoli dicono che cosa è stato eseguito.
 - Il capitolo 17 compila con `javac -Xlint:all` su JDK 21 senza avvisi e i suoi
   test passano.
+- Dopo la stesura, ogni capitolo è stato rivisto una seconda volta sul libro,
+  in modo indipendente da chi l'aveva scritto: risposte e soluzioni rilette
+  sulle pagine, programmi rieseguiti e quelli non banali riprovati con nuovi
+  controlli. Gli errori trovati sono stati corretti.
+- Un ultimo passaggio ha confrontato il codice con i listati del libro e ha
+  sostituito con implementazioni indipendenti tutto ciò che li seguiva troppo da
+  vicino (soprattutto i moduli di supporto); ogni sostituzione è stata
+  verificata eseguendo il vecchio e il nuovo programma sugli stessi input e
+  confrontando l'output.
 
 ## Cose da sapere
 
+- **Copertina.** L'immagine di copertina è una piccola riproduzione della copertina del libro, mostrata solo per identificarlo; appartiene all'editore e non rientra nella licenza di questo repository.
 - **Grafica.** `cslib/graphics.c` scrive un file PostScript, `graphics.ps`,
   invece di aprire una finestra. Gli esercizi di grafica sono stati controllati
-  leggendo le coordinate in quel file, non guardando un'immagine.
+  leggendo le coordinate in quel file; le immagini della galleria sono ricavate
+  da lì.
 - **Input.** `GetInteger`/`GetReal` della libreria ripetono la richiesta
   all'infinito quando l'input finisce: l'input passato con una pipe deve
   contenere tutti i valori che il programma chiede.
@@ -93,8 +117,10 @@ test.
   a 32 bit).
 - **Limiti.** Sono soluzioni nostre, non quelle dell'editore; alcune figure
   della scansione del libro erano poco leggibili (lo segnalano i README dei
-  capitoli interessati). Le dimostrazioni e le risposte scritte non sono state
-  riviste da un secondo lettore.
+  capitoli interessati). Resta vicino al libro ciò che gli esercizi stessi
+  prescrivono: nomi e prototipi delle interfacce, i messaggi e l'output delle
+  esecuzioni di esempio e poche funzioni molto brevi. Alcuni messaggi d'errore
+  sono diversi da quelli del libro.
 
 ## Crediti e licenza
 

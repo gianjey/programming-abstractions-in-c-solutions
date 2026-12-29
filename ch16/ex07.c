@@ -62,7 +62,7 @@ static bool PathExists(nodeADT n1, nodeADT n2)
     nodeADT node;
 
     if (GetGraph(n1) != GetGraph(n2)) {
-        Error("PathExists: Nodes are in different graphs");
+        Error("PathExists: the two nodes belong to different graphs");
     }
     foreach (node in Nodes(GetGraph(n1))) {
         ClearVisitedFlag(node);

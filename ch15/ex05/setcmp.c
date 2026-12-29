@@ -49,7 +49,7 @@ int SetCompare(setADT s1, setADT s2)
     cmpFn = GetCompareFunction(s1);
     if (GetSetClass(s1) != GetSetClass(s2)
         || cmpFn != GetCompareFunction(s2)) {
-        Error("SetCompare: Set types do not match");
+        Error("SetCompare: The two sets are not of the same kind");
     }
     if (NElements(s1) < NElements(s2)) return (-1);
     if (NElements(s1) > NElements(s2)) return (+1);

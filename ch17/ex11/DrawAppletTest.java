@@ -27,6 +27,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Graphics;
 import java.awt.GraphicsEnvironment;
+import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.ItemEvent;
 import java.awt.event.MouseEvent;
@@ -86,9 +87,11 @@ public class DrawAppletTest
     private static void checkBox(String what, Shape s,
                                  int x, int y, int width, int height)
     {
-        check(what + ": box (" + s.x + ", " + s.y + ") " + s.width + "x"
-              + s.height, s.x == x && s.y == y && s.width == width
-              && s.height == height);
+        Rectangle box = s.getBounds();
+
+        check(what + ": box (" + box.x + ", " + box.y + ") " + box.width
+              + "x" + box.height, box.x == x && box.y == y
+              && box.width == width && box.height == height);
     }
 
     /*
@@ -345,9 +348,12 @@ public class DrawAppletTest
         Shape square = drag(canvas, "Square", Color.black, 200, 200, 260, 300);
         Shape circle = drag(canvas, "Circle", Color.black, 300, 300, 250, 220);
         check("Square and Circle tools", square instanceof Square
-              && circle instanceof Circle && square.width == 60
-              && square.height == 60 && circle.width == 50
-              && circle.x == 250 && circle.y == 250);
+              && circle instanceof Circle
+              && square.getBounds().width == 60
+              && square.getBounds().height == 60
+              && circle.getBounds().width == 50
+              && circle.getBounds().x == 250
+              && circle.getBounds().y == 250);
         canvas.reset();
         check("Reset removes everything", canvas.getShapeCount() == 0);
         image = paint(canvas);
@@ -369,9 +375,10 @@ public class DrawAppletTest
         check("press and release at different points create a shape",
               canvas.getShapeCount() == 1
               && canvas.getShape(0) instanceof Oval
-              && canvas.getShape(0).x == 20 && canvas.getShape(0).y == 30
-              && canvas.getShape(0).width == 100
-              && canvas.getShape(0).height == 60);
+              && canvas.getShape(0).getBounds().x == 20
+              && canvas.getShape(0).getBounds().y == 30
+              && canvas.getShape(0).getBounds().width == 100
+              && canvas.getShape(0).getBounds().height == 60);
         canvas.setTool("Rect");
         mouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 200, 200);
         mouseEvent(canvas, MouseEvent.MOUSE_DRAGGED, 220, 230);
@@ -472,7 +479,7 @@ public class DrawAppletTest
               canvas.getShapeCount() == 3
               && canvas.getShape(2) instanceof Oval
               && canvas.getShape(2).getColor().equals(Color.blue)
-              && canvas.getShape(2).width == 210);
+              && canvas.getShape(2).getBounds().width == 210);
         canvas.refresh();
         check("after repainting, the new shape is part of the picture",
               pixel(canvas.screen, 155, 60) == rgb(Color.blue)

@@ -34,9 +34,9 @@ int main(void)
     if (infile == NULL) Error("Can't open %s", filename);
     CountFile(infile, &nLines, &nWords, &nChars);
     fclose(infile);
-    printf("Lines: %5d\n", nLines);
-    printf("Words: %5d\n", nWords);
-    printf("Chars: %5d\n", nChars);
+    printf("Lines:%5d\n", nLines);
+    printf("Words:%5d\n", nWords);
+    printf("Chars:%5d\n", nChars);
     return 0;
 }
 

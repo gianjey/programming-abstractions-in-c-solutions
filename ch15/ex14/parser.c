@@ -2,28 +2,29 @@
  * File: parser.c
  * --------------
  * Chapter 15, exercise 14.
- * This file implements the parser.h interface with a recursive
- * descent parser organized like the one in Chapter 14 of the
- * book (ReadE reads an expression and uses operator precedence
- * to decide how far to go, ReadT reads a term).  The grammar of
- * a term has one more alternative for sets:
+ * This file implements the parser.h interface.  Like the parser
+ * of Chapter 14 of the book it works by recursive descent and
+ * settles the grouping of the operators by comparing their
+ * precedence; the code was written for this repository, around
+ * a table that describes the operators.  The language is the
+ * one of Chapter 14 with one more form of operand, the set:
  *
- *     E  ->  T
- *     E  ->  E op E
+ *     formula  ->  operand
+ *     formula  ->  formula operator formula
  *
- *     T  ->  integer
- *     T  ->  identifier
- *     T  ->  ( E )
- *     T  ->  - T
- *     T  ->  { }
- *     T  ->  { L }
+ *     operand  ->  integer
+ *     operand  ->  identifier
+ *     operand  ->  ( formula )
+ *     operand  ->  - operand
+ *     operand  ->  { }
+ *     operand  ->  { list }
  *
- *     L  ->  E
- *     L  ->  E , L
+ *     list     ->  formula
+ *     list     ->  formula , list
  *
- * The elements of a set are full expressions, so that a set can
- * be written as {0, 2, 2 * 2, n + 1}.  The rule for a minus
- * sign in front of a term is a small extension that makes it
+ * The elements of a set are full formulas, so that a set can be
+ * written as {0, 2, 2 * 2, n + 1}.  The rule for a minus sign
+ * in front of an operand is a small extension that makes it
  * possible to write negative numbers.
  */
 
@@ -35,13 +36,56 @@
 #include "exp.h"
 #include "parser.h"
 
+/*
+ * Constant: MaxDigits
+ * -------------------
+ * This is the largest number of digits accepted in an integer;
+ * any number that has no more digits than this fits in an int.
+ */
+
+#define MaxDigits 9
+
+/*
+ * Type: operatorT
+ * ---------------
+ * This record describes a binary operator: the character that
+ * denotes it, its strength (an operator with a greater strength
+ * takes its operands first) and the direction in which a chain
+ * of operators of that strength is grouped.
+ */
+
+typedef struct {
+    char symbol;
+    int strength;
+    bool groupsRight;
+} operatorT;
+
+/*
+ * Private data: operators
+ * -----------------------
+ * This is the table of the operators.  Every strength is
+ * greater than zero, which is the level used when no operator
+ * is waiting for its right operand.
+ */
+
+static const operatorT operators[] = {
+    { '=', 1, TRUE },
+    { '+', 2, FALSE },
+    { '-', 2, FALSE },
+    { '*', 3, FALSE },
+    { '/', 3, FALSE }
+};
+
+#define NOperators ((int) (sizeof operators / sizeof operators[0]))
+
 /* Private function prototypes */
 
-static expressionADT ReadE(scannerADT scanner, int prec);
-static expressionADT ReadT(scannerADT scanner);
-static expressionADT ReadSet(scannerADT scanner);
-static int Precedence(string token);
-static bool IsInteger(string token);
+static expressionADT ParseFormula(scannerADT scanner, int floor);
+static expressionADT ParseOperand(scannerADT scanner);
+static expressionADT ParseBraces(scannerADT scanner);
+static expressionADT ParseNumber(string token);
+static const operatorT *TakeOperator(scannerADT scanner, int floor);
+static bool Accept(scannerADT scanner, string expected);
 
 /* Exported entries */
 
@@ -49,9 +93,9 @@ expressionADT ParseExp(scannerADT scanner)
 {
     expressionADT exp;
 
-    exp = ReadE(scanner, 0);
+    exp = ParseFormula(scanner, 0);
     if (MoreTokensExist(scanner)) {
-        Error("ParseExp: %s unexpected", ReadToken(scanner));
+        Error("Unexpected %s after the expression", ReadToken(scanner));
     }
     return (exp);
 }
@@ -59,142 +103,164 @@ expressionADT ParseExp(scannerADT scanner)
 /* Private functions */
 
 /*
- * Function: ReadE
- * Usage: exp = ReadE(scanner, prec);
- * ----------------------------------
- * This function reads an expression: a term followed by any
- * number of operators and operands, as long as the operators
- * bind more tightly than prec, the precedence of the operator
- * that precedes the expression (0 if there is none).  A token
- * that is not an operator has precedence 0 and therefore ends
- * the expression; it is given back to the scanner.  The right
- * operand of = is read with a lower precedence, which makes
- * assignment group to the right as in C: a = b = 3.
+ * Function: ParseFormula
+ * Usage: exp = ParseFormula(scanner, floor);
+ * ------------------------------------------
+ * This function reads an operand and then as many operators,
+ * each with its right operand, as are stronger than floor.  The
+ * floor is the level of the operator that is waiting, to the
+ * left, for the formula being read (0 if there is none): a
+ * weaker or equal operator must be left for that one to take
+ * first.  The right operand of an operator is itself a formula,
+ * read with the strength of the operator as its floor, so that
+ * it stops at the next operator of the same strength and the
+ * chain is grouped from the left.  For an operator that groups
+ * from the right the floor is one less, which lets the right
+ * operand swallow the rest of the chain: a = b = 3.
  */
 
-static expressionADT ReadE(scannerADT scanner, int prec)
+static expressionADT ParseFormula(scannerADT scanner, int floor)
 {
-    expressionADT exp, rhs;
-    string token;
-    int newPrec;
+    expressionADT left, right;
+    const operatorT *op;
+    int rightFloor;
 
-    exp = ReadT(scanner);
-    while (TRUE) {
-        token = ReadToken(scanner);
-        newPrec = Precedence(token);
-        if (newPrec <= prec) break;
-        if (token[0] == '=') {
-            rhs = ReadE(scanner, newPrec - 1);
-        } else {
-            rhs = ReadE(scanner, newPrec);
-        }
-        exp = NewCompoundExp(token[0], exp, rhs);
+    left = ParseOperand(scanner);
+    while ((op = TakeOperator(scanner, floor)) != NULL) {
+        rightFloor = op->groupsRight ? op->strength - 1 : op->strength;
+        right = ParseFormula(scanner, rightFloor);
+        left = NewCompoundExp(op->symbol, left, right);
     }
-    SaveToken(scanner, token);
-    return (exp);
+    return (left);
 }
 
 /*
- * Function: ReadT
- * Usage: exp = ReadT(scanner);
- * ----------------------------
- * This function reads a term.  The first token decides which
- * rule of the grammar applies.
+ * Function: ParseOperand
+ * Usage: exp = ParseOperand(scanner);
+ * -----------------------------------
+ * This function reads an operand.  Its first token decides
+ * which rule of the grammar applies; a token of the scanner is
+ * either a single special character or a run of letters and
+ * digits, so looking at the first character is enough.
  */
 
-static expressionADT ReadT(scannerADT scanner)
+static expressionADT ParseOperand(scannerADT scanner)
 {
     expressionADT exp;
     string token;
 
     token = ReadToken(scanner);
-    if (StringEqual(token, "(")) {
-        exp = ReadE(scanner, 0);
-        if (!StringEqual(ReadToken(scanner), ")")) {
-            Error("Unbalanced parentheses");
-        }
-    } else if (StringEqual(token, "{")) {
-        exp = ReadSet(scanner);
-    } else if (StringEqual(token, "-")) {
-        exp = NewCompoundExp('-', NewIntegerExp(0), ReadT(scanner));
-    } else if (isdigit((unsigned char) token[0])) {
-        if (!IsInteger(token)) Error("Illegal number %s", token);
-        exp = NewIntegerExp(StringToInteger(token));
-    } else if (isalpha((unsigned char) token[0])) {
-        exp = NewIdentifierExp(token);
-    } else if (StringEqual(token, "")) {
+    switch (token[0]) {
+      case '\0':
         Error("The expression is incomplete");
-    } else {
-        Error("Illegal term in expression: %s", token);
+        return (NULL);
+      case '(':
+        exp = ParseFormula(scanner, 0);
+        if (!Accept(scanner, ")")) Error("A closing parenthesis is missing");
+        return (exp);
+      case '{':
+        return (ParseBraces(scanner));
+      case '-':
+        exp = ParseOperand(scanner);
+        return (NewCompoundExp('-', NewIntegerExp(0), exp));
     }
-    return (exp);
+    if (isdigit((unsigned char) token[0])) return (ParseNumber(token));
+    if (!isalpha((unsigned char) token[0])) {
+        Error("An operand cannot begin with %s", token);
+    }
+    return (NewIdentifierExp(token));
 }
 
 /*
- * Function: ReadSet
- * Usage: exp = ReadSet(scanner);
- * ------------------------------
+ * Function: ParseBraces
+ * Usage: exp = ParseBraces(scanner);
+ * ----------------------------------
  * This function reads the rest of a set after its opening
- * brace: either the closing brace at once or a list of
- * expressions separated by commas and followed by the closing
- * brace.  Each element is read by ReadE with precedence 0, which
- * stops at the comma or at the brace because neither is an
- * operator.
+ * brace: either the closing brace at once, or formulas
+ * separated by commas and followed by the closing brace.  Each
+ * element is read with floor 0 and ends at the comma or at the
+ * brace, because neither of them is an operator.
  */
 
-static expressionADT ReadSet(scannerADT scanner)
+static expressionADT ParseBraces(scannerADT scanner)
 {
     expressionADT exp;
-    string token;
 
     exp = NewSetExp();
-    token = ReadToken(scanner);
-    if (StringEqual(token, "}")) return (exp);
-    SaveToken(scanner, token);
-    while (TRUE) {
-        AddSetExpElement(exp, ReadE(scanner, 0));
-        token = ReadToken(scanner);
-        if (StringEqual(token, "}")) break;
-        if (!StringEqual(token, ",")) {
-            Error("Missing , or } in a set");
-        }
-    }
+    if (Accept(scanner, "}")) return (exp);
+    do {
+        AddSetExpElement(exp, ParseFormula(scanner, 0));
+    } while (Accept(scanner, ","));
+    if (!Accept(scanner, "}")) Error("Missing , or } in a set");
     return (exp);
 }
 
 /*
- * Function: Precedence
- * Usage: prec = Precedence(token);
+ * Function: ParseNumber
+ * Usage: exp = ParseNumber(token);
  * --------------------------------
- * This function returns the precedence of an operator, or 0 if
- * the token is not an operator.
+ * This function converts a token that begins with a digit into
+ * an integer constant.  The token is rejected if it contains
+ * anything but digits or has too many of them.
  */
 
-static int Precedence(string token)
+static expressionADT ParseNumber(string token)
 {
-    if (StringLength(token) > 1) return (0);
-    switch (token[0]) {
-      case '=': return (1);
-      case '+': case '-': return (2);
-      case '*': case '/': return (3);
-      default:  return (0);
+    int i, value;
+
+    value = 0;
+    for (i = 0; token[i] != '\0'; i++) {
+        if (i == MaxDigits || !isdigit((unsigned char) token[i])) {
+            Error("Illegal number %s", token);
+        }
+        value = 10 * value + (token[i] - '0');
     }
+    return (NewIntegerExp(value));
 }
 
 /*
- * Function: IsInteger
- * Usage: if (IsInteger(token)) . . .
- * ----------------------------------
- * This function returns TRUE if the token consists of digits
- * only and is short enough to fit in an int.
+ * Function: TakeOperator
+ * Usage: op = TakeOperator(scanner, floor);
+ * -----------------------------------------
+ * This function looks at the next token.  If it is an operator
+ * stronger than floor, the function consumes it and returns its
+ * description.  Otherwise the token is given back to the
+ * scanner and the function returns NULL.
  */
 
-static bool IsInteger(string token)
+static const operatorT *TakeOperator(scannerADT scanner, int floor)
 {
+    string token;
     int i;
 
-    for (i = 0; token[i] != '\0'; i++) {
-        if (!isdigit((unsigned char) token[i])) return (FALSE);
+    token = ReadToken(scanner);
+    if (StringLength(token) == 1) {
+        for (i = 0; i < NOperators; i++) {
+            if (operators[i].symbol == token[0]
+                && operators[i].strength > floor) {
+                return (&operators[i]);
+            }
+        }
     }
-    return (i >= 1 && i <= 9);
+    SaveToken(scanner, token);
+    return (NULL);
+}
+
+/*
+ * Function: Accept
+ * Usage: if (Accept(scanner, ",")) . . .
+ * --------------------------------------
+ * This function consumes the next token and returns TRUE if the
+ * token is the expected one.  If it is anything else, the token
+ * stays in the scanner and the function returns FALSE.
+ */
+
+static bool Accept(scannerADT scanner, string expected)
+{
+    string token;
+
+    token = ReadToken(scanner);
+    if (StringEqual(token, expected)) return (TRUE);
+    SaveToken(scanner, token);
+    return (FALSE);
 }

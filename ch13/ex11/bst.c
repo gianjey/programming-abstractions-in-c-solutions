@@ -5,10 +5,17 @@
  *
  * This file implements the bst.h interface and uses the AVL
  * algorithm to keep the tree balanced as nodes are inserted.
- * It has the same organization as the unbalanced version in
- * ../common/bst.c, with a balance factor added to the private
- * part of each node and with the insertion function replaced by
- * one that follows the algorithm of Figure 13-7 in the book.
+ * It starts from the unbalanced version in ../common/bst.c,
+ * adds a balance factor to the package's part of each node and
+ * replaces the insertion function with InsertAVL, which applies
+ * the algorithm the book presents in Figure 13-7: an insertion
+ * reports whether the subtree it worked on has grown, every
+ * node on the way back corrects its balance factor, and a node
+ * that gets out of balance is repaired by a single or a double
+ * rotation.  The code itself was written for this repository.
+ * As in ../common/bst.c the children of a node are indexed by
+ * side, so there is one function where a left-hand and a
+ * right-hand version would otherwise be needed.
  *
  * The exercise covers insertion only.  Deletion works and leaves
  * the tree balanced, but does so by brute force (see the notes
@@ -23,613 +30,543 @@
 #include "bstcheck.h"
 
 /*
- * Type: treeT
- * -----------
- * Inside this file a tree is a pointer to its root node, which
- * is NULL for the empty tree.  A node is a block of memory that
- * begins with the client's structure, so the same pointer is
- * what the client receives as the address of the node.
+ * Constants: Before, After
+ * ------------------------
+ * These constants name the two sides of a node and are the
+ * indices of its children: child[Before] is the root of the
+ * subtree whose keys precede the key of the node, child[After]
+ * that of the subtree whose keys follow it.  If cmp is the
+ * nonzero result of comparing a key with a node, the expression
+ * (cmp > 0) is the side on which that key belongs.
  */
 
-typedef void *treeT;
+enum { Before, After };
+
+/*
+ * Macro: Toward
+ * -------------
+ * A balance factor is the height of the After subtree minus the
+ * height of the Before subtree.  Toward(side) is the value it
+ * has when the given side is the taller one by one level: -1 for
+ * Before and +1 for After.  It is also the amount by which the
+ * factor changes when that side gains a level.
+ */
+
+#define Toward(side) (2 * (side) - 1)
+
+/*
+ * Type: linksT
+ * ------------
+ * This is the part of a node that belongs to the package.  It
+ * lies in the same block as the client's structure, at the
+ * distance from the start of the block that is recorded in the
+ * linksAt field of the tree.  Besides the children it holds the
+ * balance factor of the node, which is -1, 0 or +1 whenever the
+ * package is not in the middle of an operation.
+ */
+
+typedef struct {
+    void *child[2];
+    int balance;
+} linksT;
 
 /*
  * Type: bstCDT
  * ------------
- * This is the concrete record behind a bstADT.  It holds the
- * root, the functions supplied by the client and three sizes:
- * the size of the client's part of a node, the offset at which
- * the package's own data starts, and the size of a whole node.
+ * The record for a tree holds the address of the topmost node
+ * (NULL as long as the tree is empty), the two measurements
+ * needed to allocate a node and to find the links inside it,
+ * and the two functions received from the client.
  */
 
 struct bstCDT {
-    treeT root;
-    int userSize, dataOffset, totalSize;
-    cmpFnT cmpFn;
-    nodeInitFnT nodeInitFn;
+    void *top;
+    size_t linksAt;
+    size_t nodeBytes;
+    cmpFnT compare;
+    nodeInitFnT initNode;
 };
 
 /*
- * Type: bstDataT
- * --------------
- * This record follows the client's structure in every node and
- * holds what the package needs to maintain the tree:
- * the pointers to the two children and the balance factor bf,
- * which is the height of the right subtree minus the height of
- * the left subtree and is always -1, 0 or +1 in a balanced tree.
- * The function BSTData converts the address of a node into the
- * address of this record.
+ * Type: probeT
+ * ------------
+ * The offset of a member that follows a single character in a
+ * structure is the alignment that the member requires.  This
+ * type exists only to measure that value for linksT.
  */
 
 typedef struct {
-    treeT left, right;
-    int bf;
-} bstDataT;
-
-/*
- * Type: alignT
- * Constant: DataAlignment
- * -----------------------
- * The offset of the bstDataT record is the client's size rounded
- * up to a multiple of DataAlignment, so that the record is
- * correctly aligned whatever the client's structure contains.
- */
-
-typedef struct {
-    char ch;
-    bstDataT data;
-} alignT;
-
-#define DataAlignment ((int) offsetof(alignT, data))
+    char pad;
+    linksT links;
+} probeT;
 
 /* Private function prototypes */
 
-static bstDataT *BSTData(bstADT bst, treeT t);
-static treeT NewNode(bstADT bst, void *kp, void *clientData);
-static void RecFreeTree(bstADT bst, treeT t, nodeFnT freeNodeFn);
-static void RecMapBST(nodeFnT fn, bstADT bst, treeT t,
-                      traversalOrderT order, void *clientData);
-static int InsertAVL(bstADT bst, treeT *tptr, void *kp,
-                     void *clientData, treeT *npp);
-static void FixLeftImbalance(bstADT bst, treeT *tptr);
-static void FixRightImbalance(bstADT bst, treeT *tptr);
-static void RotateLeft(bstADT bst, treeT *tptr);
-static void RotateRight(bstADT bst, treeT *tptr);
-static bool CheckAVL(bstADT bst, treeT t, int *heightPtr);
-static void *RecDeleteNode(bstADT bst, treeT *tptr, void *kp);
-static void DeleteTargetNode(bstADT bst, treeT *tptr);
-static void RebuildTree(bstADT bst);
-static int CountNodes(bstADT bst, treeT t);
-static void FillArray(bstADT bst, treeT t, treeT array[], int *indexPtr);
-static treeT BuildSubtree(bstADT bst, treeT array[], int low, int high,
-                          int *heightPtr);
+static linksT *LinksOf(bstADT bst, void *np);
+static void **Seek(bstADT bst, void *kp);
+static void Walk(bstADT bst, void *np, int turn, nodeFnT fn,
+                 void *clientData);
+static void ReleaseNode(void *np, void *clientData);
+static bool InsertAVL(bstADT bst, void **slot, void *kp,
+                      void *clientData, void **result);
+static void Rebalance(bstADT bst, void **slot, int heavy);
+static void Raise(bstADT bst, void **slot, int side);
+static int HeightIfValid(bstADT bst, void *np);
+static void RebuildWithout(bstADT bst, void *leaving);
+static int CountNodes(bstADT bst, void *np);
+static void **ListNodes(bstADT bst, void *np, void *leaving,
+                        void **next);
+static void *LinkRange(bstADT bst, void **first, int n, int *heightPtr);
 
 /* Exported entries */
+
+/*
+ * Implementation notes: NewBST
+ * ----------------------------
+ * The links are placed at the first offset past the client's
+ * structure that is a multiple of their alignment, so that they
+ * are correctly aligned whatever the client's structure holds.
+ */
 
 bstADT NewBST(int size, cmpFnT cmpFn, nodeInitFnT nodeInitFn)
 {
     bstADT bst;
+    size_t unit, units;
 
+    unit = offsetof(probeT, links);
+    units = ((size_t) size + unit - 1) / unit;
     bst = New(bstADT);
-    bst->root = NULL;
-    bst->userSize = size;
-    bst->dataOffset = (size + DataAlignment - 1) / DataAlignment
-                        * DataAlignment;
-    bst->totalSize = bst->dataOffset + sizeof (bstDataT);
-    bst->cmpFn = cmpFn;
-    bst->nodeInitFn = nodeInitFn;
+    bst->compare = cmpFn;
+    bst->initNode = nodeInitFn;
+    bst->linksAt = units * unit;
+    bst->nodeBytes = bst->linksAt + sizeof (linksT);
+    bst->top = NULL;
     return (bst);
 }
 
+/*
+ * Implementation notes: FreeBST
+ * -----------------------------
+ * The nodes are visited so that each one comes after both of
+ * its subtrees (turn 2 of Walk) and is therefore no longer
+ * needed when it is handed to the client's function or, if the
+ * client supplied none, to ReleaseNode.
+ */
+
 void FreeBST(bstADT bst, nodeFnT freeNodeFn)
 {
-    RecFreeTree(bst, bst->root, freeNodeFn);
+    if (freeNodeFn == NULL) freeNodeFn = ReleaseNode;
+    Walk(bst, bst->top, 2, freeNodeFn, NULL);
     FreeBlock(bst);
 }
 
-/*
- * Implementation notes: FindBSTNode
- * ---------------------------------
- * The search starts at the root and moves to the left or to the
- * right child according to the result of the comparison, until
- * it finds the key or runs off the bottom of the tree.
- */
-
 void *FindBSTNode(bstADT bst, void *kp)
 {
-    treeT t;
-    int sign;
-
-    t = bst->root;
-    while (t != NULL) {
-        sign = bst->cmpFn(kp, t);
-        if (sign == 0) return (t);
-        t = (sign < 0) ? BSTData(bst, t)->left : BSTData(bst, t)->right;
-    }
-    return (NULL);
+    return (*Seek(bst, kp));
 }
 
 /*
  * Implementation notes: InsertBSTNode, InsertAVL
  * ----------------------------------------------
- * InsertAVL inserts the key into the subtree whose root pointer
- * is stored at tptr and stores the address of the node holding
- * the key in *npp.  Its result is the change in the height of
- * that subtree: 1 if the subtree has become one level taller
- * and 0 if its height is the same as before.
+ * InsertAVL works on the subtree to which the pointer at the
+ * address slot refers.  It stores in *result the address of the
+ * node that holds the key, creating that node if necessary, and
+ * returns TRUE if the subtree is one level taller than it was.
  *
- * When the insertion goes into the left subtree and that subtree
- * gets taller, there are three possibilities, depending on the
- * balance factor of the current node.  If the right side was the
- * taller one, the node becomes perfectly balanced and its height
- * does not change.  If the node was balanced, it now leans to
- * the left and is one level taller.  If the left side was
- * already the taller one, the node is out of balance and
- * FixLeftImbalance restores it with a rotation, after which the
- * height is what it was before the insertion.  Insertions on the
- * right are symmetrical.
+ * A new node is a subtree of height 1 where there was none, so
+ * it always counts as growth.  At a node above it, nothing
+ * changes unless the subtree on the side of the insertion has
+ * grown.  When it has, the balance factor moves one step toward
+ * that side, and its new value tells the three possible cases
+ * apart:
+ *
+ *   - 0: the other side used to be the taller one.  The two
+ *     sides are now level and the node is as tall as before.
+ *   - one step toward the side of the insertion: the node used
+ *     to be level.  It now leans, and it is one level taller.
+ *   - two steps: the node was already leaning that way and is
+ *     out of balance.  Rebalance rearranges it, which also takes
+ *     back the level it had gained.
  */
 
 void *InsertBSTNode(bstADT bst, void *kp, void *clientData)
 {
-    treeT np;
+    void *np;
 
-    (void) InsertAVL(bst, &bst->root, kp, clientData, &np);
+    (void) InsertAVL(bst, &bst->top, kp, clientData, &np);
     return (np);
 }
 
-static int InsertAVL(bstADT bst, treeT *tptr, void *kp,
-                     void *clientData, treeT *npp)
+static bool InsertAVL(bstADT bst, void **slot, void *kp,
+                      void *clientData, void **result)
 {
-    treeT t;
-    bstDataT *dp;
-    int sign;
+    linksT *lp;
+    void *np;
+    int cmp, side;
 
-    t = *tptr;
-    if (t == NULL) {
-        t = NewNode(bst, kp, clientData);
-        *tptr = t;
-        *npp = t;
-        return (1);
+    np = *slot;
+    if (np == NULL) {
+        np = GetBlock(bst->nodeBytes);
+        lp = LinksOf(bst, np);
+        lp->child[Before] = lp->child[After] = NULL;
+        lp->balance = 0;
+        bst->initNode(np, kp, clientData);
+        *slot = *result = np;
+        return (TRUE);
     }
-    sign = bst->cmpFn(kp, t);
-    if (sign == 0) {
-        *npp = t;
-        return (0);
+    cmp = bst->compare(kp, np);
+    if (cmp == 0) {
+        *result = np;
+        return (FALSE);
     }
-    dp = BSTData(bst, t);
-    if (sign < 0) {
-        if (InsertAVL(bst, &dp->left, kp, clientData, npp) == 0) {
-            return (0);
-        }
-        switch (dp->bf) {
-          case +1: dp->bf = 0; return (0);
-          case 0:  dp->bf = -1; return (1);
-          default: dp->bf = -2; FixLeftImbalance(bst, tptr); return (0);
-        }
-    } else {
-        if (InsertAVL(bst, &dp->right, kp, clientData, npp) == 0) {
-            return (0);
-        }
-        switch (dp->bf) {
-          case -1: dp->bf = 0; return (0);
-          case 0:  dp->bf = +1; return (1);
-          default: dp->bf = +2; FixRightImbalance(bst, tptr); return (0);
-        }
+    side = (cmp > 0);
+    lp = LinksOf(bst, np);
+    if (!InsertAVL(bst, &lp->child[side], kp, clientData, result)) {
+        return (FALSE);
     }
+    lp->balance += Toward(side);
+    if (lp->balance == 0) return (FALSE);
+    if (lp->balance == Toward(side)) return (TRUE);
+    Rebalance(bst, slot, side);
+    return (FALSE);
 }
 
 /*
- * Implementation notes: DeleteBSTNode, RecDeleteNode
- * --------------------------------------------------
+ * Implementation notes: DeleteBSTNode
+ * -----------------------------------
  * Exercise 11 asks only for balanced insertion; rebalancing
  * after a deletion is the subject of exercise 12.  The balance
  * factors must nevertheless remain correct, because InsertAVL
- * depends on them.  This version therefore deletes the node
- * with the ordinary algorithm and then rebuilds the whole tree
- * in perfectly balanced form, which is simple and correct but
- * takes time proportional to the number of nodes.  The version
- * in ex12/bst.c does the job in logarithmic time.
+ * depends on them.  This version therefore uses brute force: it
+ * finds the node and then rebuilds the whole tree in perfectly
+ * balanced form from all the other nodes, which is simple and
+ * correct but takes time proportional to the number of nodes.
+ * The version in ex12/bst.c does the job in logarithmic time.
  */
 
 void *DeleteBSTNode(bstADT bst, void *kp)
 {
-    treeT np;
+    void *np;
 
-    np = RecDeleteNode(bst, &bst->root, kp);
-    if (np != NULL) RebuildTree(bst);
+    np = *Seek(bst, kp);
+    if (np != NULL) RebuildWithout(bst, np);
     return (np);
 }
 
-static void *RecDeleteNode(bstADT bst, treeT *tptr, void *kp)
-{
-    treeT t;
-    bstDataT *dp;
-    int sign;
-
-    t = *tptr;
-    if (t == NULL) return (NULL);
-    sign = bst->cmpFn(kp, t);
-    if (sign == 0) {
-        DeleteTargetNode(bst, tptr);
-        return (t);
-    }
-    dp = BSTData(bst, t);
-    if (sign < 0) {
-        return (RecDeleteNode(bst, &dp->left, kp));
-    } else {
-        return (RecDeleteNode(bst, &dp->right, kp));
-    }
-}
-
 /*
- * Implementation notes: DeleteTargetNode
- * --------------------------------------
- * This function unlinks the node to which *tptr points.  If the
- * node has at most one child, that child (possibly NULL) takes
- * its place.  If it has two, its place is taken by the rightmost
- * node of its left subtree, which holds the key that immediately
- * precedes the deleted one; that node has no right child, so it
- * is first replaced by its own left child.
+ * Implementation notes: MapBST
+ * ----------------------------
+ * Walk makes three turns at every node: turn 0 before the
+ * subtrees, turn 1 between them and turn 2 after them.  A
+ * traversal order is simply the choice of the turn in which
+ * the client's function is called.
  */
-
-static void DeleteTargetNode(bstADT bst, treeT *tptr)
-{
-    treeT target, *rptr;
-    bstDataT *tdp, *rdp;
-
-    target = *tptr;
-    tdp = BSTData(bst, target);
-    if (tdp->left == NULL) {
-        *tptr = tdp->right;
-    } else if (tdp->right == NULL) {
-        *tptr = tdp->left;
-    } else {
-        rptr = &tdp->left;
-        rdp = BSTData(bst, *rptr);
-        while (rdp->right != NULL) {
-            rptr = &rdp->right;
-            rdp = BSTData(bst, *rptr);
-        }
-        *tptr = *rptr;
-        *rptr = rdp->left;
-        rdp->left = tdp->left;
-        rdp->right = tdp->right;
-    }
-}
 
 void MapBST(nodeFnT fn, bstADT bst, traversalOrderT order,
             void *clientData)
 {
-    RecMapBST(fn, bst, bst->root, order, clientData);
+    int turn;
+
+    switch (order) {
+      case PreOrder:  turn = 0; break;
+      case InOrder:   turn = 1; break;
+      case PostOrder: turn = 2; break;
+      default:        turn = -1; break;
+    }
+    Walk(bst, bst->top, turn, fn, clientData);
 }
 
 void *BSTRoot(bstADT bst)
 {
-    return (bst->root);
+    return (bst->top);
 }
 
 void *BSTLeftChild(bstADT bst, void *np)
 {
     if (np == NULL) Error("BSTLeftChild: NULL node");
-    return (BSTData(bst, np)->left);
+    return (LinksOf(bst, np)->child[Before]);
 }
 
 void *BSTRightChild(bstADT bst, void *np)
 {
     if (np == NULL) Error("BSTRightChild: NULL node");
-    return (BSTData(bst, np)->right);
+    return (LinksOf(bst, np)->child[After]);
 }
 
 /*
  * Implementation notes: BSTBalanceDataIsValid
  * -------------------------------------------
  * The tree is valid if every balance factor is -1, 0 or +1 and
- * agrees with the heights of the subtrees, which CheckAVL
+ * agrees with the heights of the subtrees, which HeightIfValid
  * computes from scratch.
  */
 
 bool BSTBalanceDataIsValid(bstADT bst)
 {
-    int height;
-
-    return (CheckAVL(bst, bst->root, &height));
+    return (HeightIfValid(bst, bst->top) >= 0);
 }
 
 /* Private functions */
 
 /*
- * Function: BSTData
- * Usage: dp = BSTData(bst, t);
+ * Function: LinksOf
+ * Usage: lp = LinksOf(bst, np);
+ * -----------------------------
+ * This function returns the address of the package's part of
+ * the node np.
+ */
+
+static linksT *LinksOf(bstADT bst, void *np)
+{
+    return ((linksT *) ((char *) np + bst->linksAt));
+}
+
+/*
+ * Function: Seek
+ * Usage: slot = Seek(bst, kp);
  * ----------------------------
- * This function returns the address of the package's own record
- * inside the node t.
+ * This function searches the tree for a key and returns the
+ * address of the pointer at which the search stopped.  That
+ * pointer is either the top field of the tree or a child field
+ * of some node.  It refers to the node that contains the key
+ * or, if there is no such node, it is NULL.
  */
 
-static bstDataT *BSTData(bstADT bst, treeT t)
+static void **Seek(bstADT bst, void *kp)
 {
-    return ((bstDataT *) ((char *) t + bst->dataOffset));
+    void **slot;
+    int cmp;
+
+    slot = &bst->top;
+    while (*slot != NULL) {
+        cmp = bst->compare(kp, *slot);
+        if (cmp == 0) break;
+        slot = &LinksOf(bst, *slot)->child[cmp > 0];
+    }
+    return (slot);
 }
 
 /*
- * Function: NewNode
- * Usage: t = NewNode(bst, kp, clientData);
- * ----------------------------------------
- * This function allocates a node with no children and calls the
- * client's initialization function to fill in the key and any
- * other client data.  The balance factor of
- * the new node is 0.
+ * Function: Walk
+ * Usage: Walk(bst, np, turn, fn, clientData);
+ * -------------------------------------------
+ * This function goes through the subtree whose root is np and
+ * calls fn for each of its nodes in the turn selected by the
+ * caller (see MapBST); if turn is not 0, 1 or 2, fn is never
+ * called.  The children are copied before anything else is
+ * done, so fn is free to release the node it receives.
  */
 
-static treeT NewNode(bstADT bst, void *kp, void *clientData)
+static void Walk(bstADT bst, void *np, int turn, nodeFnT fn,
+                 void *clientData)
 {
-    treeT t;
-    bstDataT *dp;
+    linksT copy;
+    int i;
 
-    t = GetBlock(bst->totalSize);
-    dp = BSTData(bst, t);
-    dp->left = dp->right = NULL;
-    dp->bf = 0;
-    bst->nodeInitFn(t, kp, clientData);
-    return (t);
-}
-
-/*
- * Function: RecFreeTree
- * Usage: RecFreeTree(bst, t, freeNodeFn);
- * ---------------------------------------
- * This function frees the nodes of the tree t in postorder, so
- * that a node is released only after both of its subtrees.
- */
-
-static void RecFreeTree(bstADT bst, treeT t, nodeFnT freeNodeFn)
-{
-    bstDataT *dp;
-
-    if (t == NULL) return;
-    dp = BSTData(bst, t);
-    RecFreeTree(bst, dp->left, freeNodeFn);
-    RecFreeTree(bst, dp->right, freeNodeFn);
-    if (freeNodeFn == NULL) {
-        FreeBlock(t);
-    } else {
-        freeNodeFn(t, NULL);
+    if (np == NULL) return;
+    copy = *LinksOf(bst, np);
+    for (i = 0; i <= 2; i++) {
+        if (i == turn) fn(np, clientData);
+        if (i < 2) Walk(bst, copy.child[i], turn, fn, clientData);
     }
 }
 
 /*
- * Function: RecMapBST
- * Usage: RecMapBST(fn, bst, t, order, clientData);
- * ------------------------------------------------
- * This function applies fn to every node of the tree t.  The
- * position of the call for the node itself, relative to the
- * recursive calls for the two subtrees, depends on the order.
- * The children are read before fn is called, so fn may safely
- * free the node in a postorder traversal.
+ * Function: ReleaseNode
+ * ---------------------
+ * This is the function FreeBST applies to the nodes when the
+ * client has not supplied one.
  */
 
-static void RecMapBST(nodeFnT fn, bstADT bst, treeT t,
-                      traversalOrderT order, void *clientData)
+static void ReleaseNode(void *np, void *clientData)
 {
-    treeT left, right;
-
-    if (t == NULL) return;
-    left = BSTData(bst, t)->left;
-    right = BSTData(bst, t)->right;
-    if (order == PreOrder) fn(t, clientData);
-    RecMapBST(fn, bst, left, order, clientData);
-    if (order == InOrder) fn(t, clientData);
-    RecMapBST(fn, bst, right, order, clientData);
-    if (order == PostOrder) fn(t, clientData);
+    FreeBlock(np);
 }
 
 /*
- * Functions: FixLeftImbalance, FixRightImbalance
- * Usage: FixLeftImbalance(bst, tptr);
- *        FixRightImbalance(bst, tptr);
- * ----------------------------------------------
- * These functions are called when the balance factor of the node
- * to which *tptr points has reached -2 (left) or +2 (right).  In
- * the left case, if the left child leans the opposite way, to
- * the right, a double rotation is needed: the child is first
- * rotated to the left so that both nodes lean the same way.  A
- * single right rotation of the node itself then restores the
- * balance.  The rotation functions keep the balance factors up
- * to date, so nothing else needs to be adjusted here.
+ * Function: Rebalance
+ * Usage: Rebalance(bst, slot, heavy);
+ * -----------------------------------
+ * This function repairs the node to which *slot refers when its
+ * subtree on the heavy side has become two levels taller than
+ * the other one.  The cure is to raise the child on the heavy
+ * side into the place of the node.  That works only if the
+ * extra height is on the outer side of that child.  If the child
+ * leans inward instead, toward the middle of the tree, its own
+ * inner child is raised above it first, which moves the extra
+ * height to the outside; the two steps together are what is
+ * known as a double rotation.  Raise keeps the balance factors
+ * correct at every step, so nothing is left to adjust here.
  */
 
-static void FixLeftImbalance(bstADT bst, treeT *tptr)
+static void Rebalance(bstADT bst, void **slot, int heavy)
 {
-    bstDataT *dp;
+    void **childSlot;
 
-    dp = BSTData(bst, *tptr);
-    if (BSTData(bst, dp->left)->bf > 0) {
-        RotateLeft(bst, &dp->left);
+    childSlot = &LinksOf(bst, *slot)->child[heavy];
+    if (LinksOf(bst, *childSlot)->balance == Toward(!heavy)) {
+        Raise(bst, childSlot, !heavy);
     }
-    RotateRight(bst, tptr);
-}
-
-static void FixRightImbalance(bstADT bst, treeT *tptr)
-{
-    bstDataT *dp;
-
-    dp = BSTData(bst, *tptr);
-    if (BSTData(bst, dp->right)->bf < 0) {
-        RotateRight(bst, &dp->right);
-    }
-    RotateLeft(bst, tptr);
+    Raise(bst, slot, heavy);
 }
 
 /*
- * Functions: RotateLeft, RotateRight
- * Usage: RotateLeft(bst, tptr);
- *        RotateRight(bst, tptr);
- * ----------------------------------
- * These functions perform a single rotation around the node to
- * which *tptr points.  In a left rotation the right child moves
- * up to become the root of the subtree, the old root becomes its
- * left child, and the subtree that was between them changes
- * parent; a right rotation is the mirror image.
+ * Function: Raise
+ * Usage: Raise(bst, slot, side);
+ * ------------------------------
+ * This function performs a rotation: the child that the node at
+ * *slot has on the given side moves up and takes its place.  The
+ * node itself becomes the child of the newcomer on the opposite
+ * side and adopts, in exchange, the subtree the newcomer had
+ * there, whose keys lie between those of the two nodes.
  *
- * The balance factors of the two nodes are recomputed from their
- * old values.  For a left rotation, write a and b for the old
- * factors of the root and of its right child.  The old root
- * loses the child and the child's right subtree, so its factor
- * becomes a - 1 - max(b, 0).  Calling that value a', the child
- * gains the old root on its left, and its factor becomes
- * b - 1 + min(a', 0).  These formulas hold for any values of a
- * and b, which lets the same functions serve for single and
- * double rotations.
+ * Both balance factors are recomputed from their old values.
+ * Measure them so that a positive number means "taller on the
+ * given side", and call them a for the node and b for its child.
+ * The node loses the child and whatever the child had on the
+ * outer side, and keeps the child's inner subtree, so its factor
+ * becomes a' = a - 1 - max(b, 0).  The child gains the node on
+ * its inner side, and its factor becomes b - 1 + min(a', 0).
+ * The formulas make no assumption about a and b, which is why
+ * one function serves for single and double rotations.
  */
 
-static void RotateLeft(bstADT bst, treeT *tptr)
+static void Raise(bstADT bst, void **slot, int side)
 {
-    treeT parent, child;
-    bstDataT *pdp, *cdp;
+    linksT *down, *up;
+    void *lowered, *raised;
+    int a, b;
 
-    parent = *tptr;
-    pdp = BSTData(bst, parent);
-    child = pdp->right;
-    cdp = BSTData(bst, child);
-    pdp->right = cdp->left;
-    cdp->left = parent;
-    *tptr = child;
-    pdp->bf = pdp->bf - 1 - ((cdp->bf > 0) ? cdp->bf : 0);
-    cdp->bf = cdp->bf - 1 + ((pdp->bf < 0) ? pdp->bf : 0);
-}
-
-static void RotateRight(bstADT bst, treeT *tptr)
-{
-    treeT parent, child;
-    bstDataT *pdp, *cdp;
-
-    parent = *tptr;
-    pdp = BSTData(bst, parent);
-    child = pdp->left;
-    cdp = BSTData(bst, child);
-    pdp->left = cdp->right;
-    cdp->right = parent;
-    *tptr = child;
-    pdp->bf = pdp->bf + 1 - ((cdp->bf < 0) ? cdp->bf : 0);
-    cdp->bf = cdp->bf + 1 + ((pdp->bf > 0) ? pdp->bf : 0);
+    lowered = *slot;
+    down = LinksOf(bst, lowered);
+    raised = down->child[side];
+    up = LinksOf(bst, raised);
+    a = Toward(side) * down->balance;
+    b = Toward(side) * up->balance;
+    a -= 1 + ((b > 0) ? b : 0);
+    b -= 1 - ((a < 0) ? a : 0);
+    down->balance = Toward(side) * a;
+    up->balance = Toward(side) * b;
+    down->child[side] = up->child[!side];
+    up->child[!side] = lowered;
+    *slot = raised;
 }
 
 /*
- * Function: CheckAVL
- * Usage: ok = CheckAVL(bst, t, &height);
- * --------------------------------------
- * This function verifies the balance factors in the tree t and
- * stores its height in *heightPtr.  It returns FALSE if some
- * factor is outside the range -1 to +1 or differs from the
- * actual difference between the heights of the subtrees.
+ * Function: HeightIfValid
+ * Usage: height = HeightIfValid(bst, np);
+ * ---------------------------------------
+ * This function returns the height of the subtree np if every
+ * balance factor in it is in the range -1 to +1 and is equal to
+ * the actual difference between the heights of the subtrees of
+ * its node.  If some factor is wrong, the result is -1.
  */
 
-static bool CheckAVL(bstADT bst, treeT t, int *heightPtr)
+static int HeightIfValid(bstADT bst, void *np)
 {
-    bstDataT *dp;
-    int leftHeight, rightHeight;
+    linksT *lp;
+    int h[2];
 
-    if (t == NULL) {
-        *heightPtr = 0;
-        return (TRUE);
-    }
-    dp = BSTData(bst, t);
-    if (!CheckAVL(bst, dp->left, &leftHeight)) return (FALSE);
-    if (!CheckAVL(bst, dp->right, &rightHeight)) return (FALSE);
-    *heightPtr = 1 + ((leftHeight > rightHeight) ? leftHeight
-                                                 : rightHeight);
-    if (dp->bf < -1 || dp->bf > +1) return (FALSE);
-    return (dp->bf == rightHeight - leftHeight);
+    if (np == NULL) return (0);
+    lp = LinksOf(bst, np);
+    h[Before] = HeightIfValid(bst, lp->child[Before]);
+    if (h[Before] < 0) return (-1);
+    h[After] = HeightIfValid(bst, lp->child[After]);
+    if (h[After] < 0) return (-1);
+    if (lp->balance != h[After] - h[Before]) return (-1);
+    if (lp->balance < -1 || lp->balance > 1) return (-1);
+    return (1 + h[lp->balance > 0]);
 }
 
 /*
- * Function: RebuildTree
- * Usage: RebuildTree(bst);
- * ------------------------
- * This function rearranges the nodes of the tree so that it is
- * balanced and sets every balance factor.  It copies the node
- * pointers into an array in key order and lets BuildSubtree
- * link them together again.
+ * Function: RebuildWithout
+ * Usage: RebuildWithout(bst, leaving);
+ * ------------------------------------
+ * This function removes the node leaving, which must be in the
+ * tree, and rearranges the remaining nodes so that the tree is
+ * balanced, setting every balance factor.  It lists the nodes
+ * that stay in an array, in key order, and lets LinkRange
+ * connect them again.
  */
 
-static void RebuildTree(bstADT bst)
+static void RebuildWithout(bstADT bst, void *leaving)
 {
-    treeT *array;
-    int n, index, height;
+    void **list;
+    int n, height;
 
-    n = CountNodes(bst, bst->root);
-    if (n == 0) return;
-    array = NewArray(n, treeT);
-    index = 0;
-    FillArray(bst, bst->root, array, &index);
-    bst->root = BuildSubtree(bst, array, 0, n - 1, &height);
-    FreeBlock(array);
+    n = CountNodes(bst, bst->top) - 1;
+    list = NewArray(n + 1, void *);
+    (void) ListNodes(bst, bst->top, leaving, list);
+    bst->top = LinkRange(bst, list, n, &height);
+    FreeBlock(list);
 }
 
 /*
  * Function: CountNodes
- * Usage: n = CountNodes(bst, t);
- * ------------------------------
- * This function returns the number of nodes in the tree t.
+ * Usage: n = CountNodes(bst, np);
+ * -------------------------------
+ * This function returns the number of nodes in the subtree np.
  */
 
-static int CountNodes(bstADT bst, treeT t)
+static int CountNodes(bstADT bst, void *np)
 {
-    bstDataT *dp;
+    linksT *lp;
 
-    if (t == NULL) return (0);
-    dp = BSTData(bst, t);
-    return (CountNodes(bst, dp->left) + 1 + CountNodes(bst, dp->right));
+    if (np == NULL) return (0);
+    lp = LinksOf(bst, np);
+    return (1 + CountNodes(bst, lp->child[Before])
+              + CountNodes(bst, lp->child[After]));
 }
 
 /*
- * Function: FillArray
- * Usage: FillArray(bst, t, array, &index);
- * ----------------------------------------
- * This function stores the nodes of t in the array in inorder,
- * starting at position *indexPtr, which it advances.
+ * Function: ListNodes
+ * Usage: next = ListNodes(bst, np, leaving, next);
+ * ------------------------------------------------
+ * This function stores the nodes of the subtree np, except the
+ * node leaving, in key order in the array elements that begin at
+ * next, and returns the address of the first element it has not
+ * used.
  */
 
-static void FillArray(bstADT bst, treeT t, treeT array[], int *indexPtr)
+static void **ListNodes(bstADT bst, void *np, void *leaving,
+                        void **next)
 {
-    bstDataT *dp;
+    linksT *lp;
 
-    if (t == NULL) return;
-    dp = BSTData(bst, t);
-    FillArray(bst, dp->left, array, indexPtr);
-    array[(*indexPtr)++] = t;
-    FillArray(bst, dp->right, array, indexPtr);
+    if (np == NULL) return (next);
+    lp = LinksOf(bst, np);
+    next = ListNodes(bst, lp->child[Before], leaving, next);
+    if (np != leaving) *next++ = np;
+    return (ListNodes(bst, lp->child[After], leaving, next));
 }
 
 /*
- * Function: BuildSubtree
- * Usage: t = BuildSubtree(bst, array, low, high, &height);
- * --------------------------------------------------------
- * This function builds a balanced tree from the nodes in
- * positions low to high of the array, which are in key order,
- * and returns its root; the height of the tree is stored in
- * *heightPtr.  The middle node becomes the root and the nodes
- * on each side of it are arranged recursively.
+ * Function: LinkRange
+ * Usage: np = LinkRange(bst, first, n, &height);
+ * ----------------------------------------------
+ * This function builds a balanced tree from n nodes, which are
+ * the array elements beginning at first and are in key order.
+ * It returns the root of the tree and stores its height in
+ * *heightPtr.  The root is the node in the middle (the earlier
+ * of the two middle ones if n is even); the nodes on each side
+ * of it are arranged in the same way.
  */
 
-static treeT BuildSubtree(bstADT bst, treeT array[], int low, int high,
-                          int *heightPtr)
+static void *LinkRange(bstADT bst, void **first, int n, int *heightPtr)
 {
-    treeT t;
-    bstDataT *dp;
-    int mid, leftHeight, rightHeight;
+    linksT *lp;
+    int nBefore, h[2];
 
-    if (low > high) {
+    if (n <= 0) {
         *heightPtr = 0;
         return (NULL);
     }
-    mid = (low + high) / 2;
-    t = array[mid];
-    dp = BSTData(bst, t);
-    dp->left = BuildSubtree(bst, array, low, mid - 1, &leftHeight);
-    dp->right = BuildSubtree(bst, array, mid + 1, high, &rightHeight);
-    dp->bf = rightHeight - leftHeight;
-    *heightPtr = 1 + ((leftHeight > rightHeight) ? leftHeight
-                                                 : rightHeight);
-    return (t);
+    nBefore = (n - 1) / 2;
+    lp = LinksOf(bst, first[nBefore]);
+    lp->child[Before] = LinkRange(bst, first, nBefore, &h[Before]);
+    lp->child[After] = LinkRange(bst, first + nBefore + 1,
+                                 n - nBefore - 1, &h[After]);
+    lp->balance = h[After] - h[Before];
+    *heightPtr = 1 + h[lp->balance > 0];
+    return (first[nBefore]);
 }

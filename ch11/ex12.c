@@ -124,29 +124,31 @@ int main(void)
  * key as its first argument and the address of an array element as
  * its second.  The function returns the address of a matching
  * element (any one of them, if several match), or NULL if there is
- * none.  At every step the search looks at the middle element of
- * the part of the array in which the key can still be and discards
- * the half that cannot contain it.
+ * none.  The search keeps track of the part of the array in which
+ * the key can still be, as the address of its first element and
+ * its number of elements; at every step it looks at the middle
+ * element of that part and discards the half that cannot contain
+ * the key.
  */
 
 void *bsearch(const void *key, const void *array, int n,
               int elementSize, cmpFnT cmpFn)
 {
-    const char *base, *ep;
-    int lh, rh, mid, cmp;
+    const char *first, *probe;
+    int count, half, sign;
 
-    base = array;
-    lh = 0;
-    rh = n - 1;
-    while (lh <= rh) {
-        mid = lh + (rh - lh) / 2;
-        ep = base + mid * elementSize;
-        cmp = cmpFn(key, ep);
-        if (cmp == 0) return ((void *) ep);
-        if (cmp < 0) {
-            rh = mid - 1;
+    first = array;
+    count = n;
+    while (count > 0) {
+        half = count / 2;
+        probe = first + half * elementSize;
+        sign = cmpFn(key, probe);
+        if (sign == 0) return ((void *) probe);
+        if (sign > 0) {
+            first = probe + elementSize;
+            count -= half + 1;
         } else {
-            lh = mid + 1;
+            count = half;
         }
     }
     return (NULL);
@@ -161,12 +163,9 @@ void *bsearch(const void *key, const void *array, int n,
 
 static int IntCmpFn(const void *p1, const void *p2)
 {
-    int v1, v2;
+    const int *a = p1, *b = p2;
 
-    v1 = *(int *) p1;
-    v2 = *(int *) p2;
-    if (v1 == v2) return (0);
-    return ((v1 < v2) ? -1 : +1);
+    return ((*a > *b) - (*a < *b));
 }
 
 static int StringCmpFn(const void *p1, const void *p2)

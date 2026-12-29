@@ -7,7 +7,8 @@
  * reads pairs of nonnegative integers of any length and displays
  * their sum and their product; a blank line in place of the first
  * number ends the input.  It then prints the factorials from 0 to
- * 30, which exercise NewBigInt and repeated multiplication.
+ * 30, each obtained from the previous one, which exercise NewBigInt
+ * and repeated multiplication.
  */
 
 #include <stdio.h>
@@ -16,21 +17,20 @@
 #include "strlib.h"
 #include "bigint.h"
 
-/* Constants */
+/*
+ * Constant: LastFactorial
+ * -----------------------
+ * The table of factorials goes from 0! to LastFactorial!.
+ */
 
-#define LowerLimit  0
-#define UpperLimit 30
-
-/* Private function prototypes */
-
-static bigIntADT BigFact(int n);
+#define LastFactorial 30
 
 /* Main program */
 
 int main(void)
 {
     string line;
-    bigIntADT n1, n2;
+    bigIntADT n1, n2, fact;
     int i;
 
     while (TRUE) {
@@ -45,21 +45,10 @@ int main(void)
         printf("n1 + n2 = %s\n", BigIntToString(AddBigInt(n1, n2)));
         printf("n1 * n2 = %s\n", BigIntToString(MultiplyBigInt(n1, n2)));
     }
-    for (i = LowerLimit; i <= UpperLimit; i++) {
-        printf("%2d! = %s\n", i, BigIntToString(BigFact(i)));
+    fact = NewBigInt(1);
+    for (i = 0; i <= LastFactorial; i++) {
+        if (i > 0) fact = MultiplyBigInt(NewBigInt(i), fact);
+        printf("%2d! = %s\n", i, BigIntToString(fact));
     }
     return (0);
-}
-
-/*
- * Function: BigFact
- * Usage: b = BigFact(n);
- * ----------------------
- * Returns the factorial of n as a bigIntADT.
- */
-
-static bigIntADT BigFact(int n)
-{
-    if (n == 0) return (NewBigInt(1));
-    return (MultiplyBigInt(NewBigInt(n), BigFact(n - 1)));
 }

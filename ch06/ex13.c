@@ -13,10 +13,17 @@
  * the comment of EvaluateStaticPosition for the reasoning and the
  * README for how this was checked.
  *
- * The program has the structure of the tic-tac-toe program of the
- * book (Figure 6-6): the type and function names, the layout of
- * the board and the general minimax code (main, FindBestMove and
- * EvaluatePosition) follow that figure.
+ * The exercise starts from the tic-tac-toe program of the book
+ * (Figure 6-6), which is not reproduced here.  This program keeps
+ * the organization the exercise talks about (a game-independent
+ * main, FindBestMove and EvaluatePosition, the constant MaxDepth,
+ * and a game-specific EvaluateStaticPosition reached through the
+ * types stateT and moveT), but all of its code was written for
+ * this solution.  In particular the board is not an array of
+ * characters: each player's squares are a set of bits, and a
+ * line is a bit mask, so that "has this player completed a line"
+ * and "which squares would complete one" are a few logical
+ * operations.  The general functions are the same as in ex10.c.
  */
 
 #include <stdio.h>
@@ -50,10 +57,37 @@
 /*
  * Type: playerT
  * -------------
- * The two players of the game.
+ * The two players of the game.  The values are also used as
+ * indices into the array of the players' squares.
  */
 
 typedef enum { Human, Computer } playerT;
+
+#define NPlayers 2
+
+/*
+ * Constants: NSquares, NLines, EverySquare
+ * ----------------------------------------
+ * The number of squares of the board, the number of lines of
+ * three squares that win the game, and the set of all squares.
+ */
+
+#define NSquares    9
+#define NLines      8
+#define EverySquare ((1u << NSquares) - 1)
+
+/*
+ * Type: squareSetT
+ * ----------------
+ * A set of squares of the board, kept as bits of an unsigned
+ * integer.  The squares are numbered from 1 to 9 along the rows,
+ * starting from the upper left corner, and square n is bit n - 1
+ * of the set.  Written in octal, each digit of a set is one row
+ * of the board: 0007 is the top row, 0700 the bottom row, 0111
+ * the left column.
+ */
+
+typedef unsigned int squareSetT;
 
 /*
  * Type: moveT
@@ -67,23 +101,14 @@ typedef int moveT;
 /*
  * Type: stateT
  * ------------
- * The state of the game: the contents of the nine squares ('X',
- * 'O' or a space), the player to move and the number of moves
- * made so far.  The squares are numbered
- *
- *        1 | 2 | 3
- *       ---+---+---
- *        4 | 5 | 6
- *       ---+---+---
- *        7 | 8 | 9
- *
- * and element 0 of the board array is not used.
+ * The state of the game: the set of squares marked by each
+ * player and the player who moves next.  The number of moves made
+ * is not stored, since it is the size of the two sets.
  */
 
 typedef struct {
-    char board[(3 * 3) + 1];
-    playerT whoseTurn;
-    int turnsTaken;
+    squareSetT marked[NPlayers];
+    playerT toMove;
 } *stateT;
 
 /*
@@ -92,7 +117,7 @@ typedef struct {
  * Upper bound on the number of legal moves in any position.
  */
 
-#define MaxMoves 9
+#define MaxMoves NSquares
 
 /*
  * Constant: MaxDepth
@@ -117,30 +142,29 @@ typedef struct {
 #endif
 
 /*
- * Private variable: winningLines
- * ------------------------------
- * The eight lines of three squares that win the game: three rows,
- * three columns and two diagonals.
+ * Private variable: lines
+ * -----------------------
+ * The eight winning lines as sets of squares: the three rows,
+ * the three columns, the diagonal from square 1 to square 9 and
+ * the diagonal from square 3 to square 7.
  */
 
-static int winningLines[][3] = {
-    { 1, 2, 3 }, { 4, 5, 6 }, { 7, 8, 9 },
-    { 1, 4, 7 }, { 2, 5, 8 }, { 3, 6, 9 },
-    { 1, 5, 9 }, { 3, 5, 7 }
+static const squareSetT lines[NLines] = {
+    0007, 0070, 0700,
+    0111, 0222, 0444,
+    0421, 0124
 };
-static int nWinningLines = sizeof winningLines / sizeof winningLines[0];
 
 /* Private function prototypes */
 
 static moveT FindBestMove(stateT state, int depth, int *pRating);
+static moveT NextMove(stateT state);
 static int EvaluatePosition(stateT state, int depth);
 static stateT NewGame(void);
 static void DisplayGame(stateT state);
 static void DisplayMove(moveT move);
 static void GiveInstructions(void);
-static char PlayerMark(playerT player);
 static moveT GetUserMove(stateT state);
-static bool MoveIsLegal(moveT move, stateT state);
 static moveT ChooseComputerMove(stateT state);
 static int GenerateMoveList(stateT state, moveT moveArray[]);
 static void MakeMove(stateT state, moveT move);
@@ -148,99 +172,112 @@ static void RetractMove(stateT state, moveT move);
 static void AnnounceResult(stateT state);
 static bool GameIsOver(stateT state);
 static int EvaluateStaticPosition(stateT state);
-static int CountThreats(stateT state, playerT player);
-static int CountOpenLines(stateT state, playerT player);
-static bool CheckForWin(stateT state, playerT player);
 static playerT WhoseTurn(stateT state);
-static playerT Opponent(playerT player);
+static playerT OtherPlayer(playerT player);
+static char MarkOf(playerT player);
+static squareSetT SquareBit(moveT move);
+static squareSetT FreeSquares(stateT state);
+static bool HasLine(squareSetT own);
+static squareSetT CompletingSquares(squareSetT own, squareSetT free);
+static int CountLiveLines(squareSetT own, squareSetT other);
+static int SetSize(squareSetT set);
 
 /*
  * Main program
  * ------------
- * The general main program for two-player games: the players
- * move in turn until the game is over.  Nothing here depends on
- * the game being tic-tac-toe.
+ * Game-independent driver: it shows the position and applies the
+ * move of whoever is to play until the game reports that it has
+ * ended.  Nothing here knows that the game is tic-tac-toe.
  */
 
 int main(void)
 {
     stateT state;
-    moveT move;
 
     GiveInstructions();
-    state = NewGame();
-    while (!GameIsOver(state)) {
+    for (state = NewGame(); !GameIsOver(state); ) {
         DisplayGame(state);
-        switch (WhoseTurn(state)) {
-          case Human:
-            move = GetUserMove(state);
-            break;
-          case Computer:
-            move = ChooseComputerMove(state);
-            DisplayMove(move);
-            break;
-        }
-        MakeMove(state, move);
+        MakeMove(state, NextMove(state));
     }
     AnnounceResult(state);
     return (0);
 }
 
 /*
+ * Function: NextMove
+ * Usage: move = NextMove(state);
+ * ------------------------------
+ * Obtains the move of the player whose turn it is: the user is
+ * asked for one, the computer works its own out and announces it.
+ */
+
+static moveT NextMove(stateT state)
+{
+    moveT move;
+
+    if (WhoseTurn(state) == Human) return (GetUserMove(state));
+    move = ChooseComputerMove(state);
+    DisplayMove(move);
+    return (move);
+}
+
+/*
  * Function: FindBestMove
  * Usage: move = FindBestMove(state, depth, pRating);
  * --------------------------------------------------
- * General minimax search.  The function tries every legal move of
- * the player to move, rates the position each one leaves to the
- * opponent, and returns the move that leaves the opponent the
- * position with the lowest rating.  The rating of that move for
- * the player who makes it, which is the negative of the
- * opponent's rating, is stored in *pRating.  The search stops as
- * soon as a move is found that leaves the opponent in a lost
- * position, because no move can do better.  The depth argument
- * counts how many moves ahead of the real position the search is.
+ * Minimax search, independent of the game.  Each legal move is
+ * tried on the state, the position it hands to the opponent is
+ * rated from the opponent's side, and the move is taken back.
+ * The answer is the first move in the list whose reply rating is
+ * the lowest; *pRating receives that rating with the sign
+ * changed, which is what the move is worth to the player making
+ * it.  Nothing can beat a move that leaves the opponent lost, so
+ * the loop ends there.  depth is the distance, in moves, from the
+ * position actually on the table.
  */
 
 static moveT FindBestMove(stateT state, int depth, int *pRating)
 {
-    moveT moveArray[MaxMoves], move, bestMove;
-    int i, nMoves, rating, minRating;
+    moveT candidates[MaxMoves];
+    int count, k, chosen, reply, lowestReply;
 
-    nMoves = GenerateMoveList(state, moveArray);
-    if (nMoves == 0) Error("No moves available");
-    minRating = WinningPosition + 1;
-    for (i = 0; i < nMoves && minRating != LosingPosition; i++) {
-        move = moveArray[i];
-        MakeMove(state, move);
-        rating = EvaluatePosition(state, depth + 1);
-        if (rating < minRating) {
-            bestMove = move;
-            minRating = rating;
+    count = GenerateMoveList(state, candidates);
+    if (count == 0) Error("FindBestMove: the player to move has no move");
+    chosen = -1;
+    lowestReply = 0;
+    for (k = 0; k < count; k++) {
+        MakeMove(state, candidates[k]);
+        reply = EvaluatePosition(state, depth + 1);
+        RetractMove(state, candidates[k]);
+        if (chosen < 0 || reply < lowestReply) {
+            chosen = k;
+            lowestReply = reply;
         }
-        RetractMove(state, move);
+        if (lowestReply <= LosingPosition) break;
     }
-    *pRating = -minRating;
-    return (bestMove);
+    *pRating = -lowestReply;
+    return (candidates[chosen]);
 }
 
 /*
  * Function: EvaluatePosition
  * Usage: rating = EvaluatePosition(state, depth);
  * -----------------------------------------------
- * Rates a position for the player who is about to move in it.  A
- * finished game, or a position at the depth limit, is rated
- * without looking ahead; any other position is worth what its
- * best move is worth.
+ * Rates a position for the player about to move in it.  While
+ * the game is still open and the depth limit has not been
+ * reached, the position is worth what its best move is worth;
+ * otherwise it is rated as it stands.
  */
 
 static int EvaluatePosition(stateT state, int depth)
 {
     int rating;
 
-    if (GameIsOver(state) || depth >= MaxDepth) {
-        return (EvaluateStaticPosition(state));
+    if (depth < MaxDepth && !GameIsOver(state)) {
+        (void) FindBestMove(state, depth, &rating);
+    } else {
+        rating = EvaluateStaticPosition(state);
     }
-    (void) FindBestMove(state, depth, &rating);
     return (rating);
 }
 
@@ -250,20 +287,16 @@ static int EvaluatePosition(stateT state, int depth)
  * Function: NewGame
  * Usage: state = NewGame();
  * -------------------------
- * Allocates a state and sets it to an empty board.
+ * Allocates a state with no square marked.
  */
 
 static stateT NewGame(void)
 {
     stateT state;
-    int i;
 
     state = New(stateT);
-    for (i = 1; i <= 9; i++) {
-        state->board[i] = ' ';
-    }
-    state->whoseTurn = FirstPlayer;
-    state->turnsTaken = 0;
+    state->marked[Human] = state->marked[Computer] = 0;
+    state->toMove = FirstPlayer;
     return (state);
 }
 
@@ -271,25 +304,27 @@ static stateT NewGame(void)
  * Function: DisplayGame
  * Usage: DisplayGame(state);
  * --------------------------
- * Draws the board.
+ * Draws the board as a grid of boxes.  A free square shows its
+ * own number, which is what the user types to move there.
  */
 
 static void DisplayGame(stateT state)
 {
-    int row, col;
+    static const string rule = "    +---+---+---+\n";
+    moveT square;
+    char ch;
 
-    if (GameIsOver(state)) {
-        printf("\nThe final position looks like this:\n\n");
-    } else {
-        printf("\nThe game now looks like this:\n\n");
-    }
-    for (row = 0; row < 3; row++) {
-        if (row != 0) printf("---+---+---\n");
-        for (col = 0; col < 3; col++) {
-            if (col != 0) printf("|");
-            printf(" %c ", state->board[row * 3 + col + 1]);
+    printf("\n%s", rule);
+    for (square = 1; square <= NSquares; square++) {
+        if (state->marked[Human] & SquareBit(square)) {
+            ch = MarkOf(Human);
+        } else if (state->marked[Computer] & SquareBit(square)) {
+            ch = MarkOf(Computer);
+        } else {
+            ch = (char) ('0' + square);
         }
-        printf("\n");
+        printf("%s %c ", (square % 3 == 1) ? "    |" : "|", ch);
+        if (square % 3 == 0) printf("|\n%s", rule);
     }
     printf("\n");
 }
@@ -303,71 +338,46 @@ static void DisplayGame(stateT state)
 
 static void DisplayMove(moveT move)
 {
-    printf("I'll move to square %d.\n", move);
+    printf("I mark square %d.\n", move);
 }
 
 /*
  * Function: GiveInstructions
  * Usage: GiveInstructions();
  * --------------------------
- * Explains the game and the numbering of the squares.
+ * Says who plays which mark and how moves are entered.
  */
 
 static void GiveInstructions(void)
 {
-    printf("Welcome to tic-tac-toe.  The object of the game\n");
-    printf("is to line up three symbols in a row, vertically,\n");
-    printf("horizontally, or diagonally.  You'll be %c and\n",
-           PlayerMark(Human));
-    printf("I'll be %c.  The squares are numbered like this:\n\n",
-           PlayerMark(Computer));
-    printf(" 1 | 2 | 3\n---+---+---\n 4 | 5 | 6\n---+---+---\n 7 | 8 | 9\n");
-}
-
-/*
- * Function: PlayerMark
- * Usage: mark = PlayerMark(player);
- * ---------------------------------
- * Returns the mark of the given player: X for the player who
- * moves first and O for the other.
- */
-
-static char PlayerMark(playerT player)
-{
-    return ((player == FirstPlayer) ? 'X' : 'O');
+    printf("Tic-tac-toe: three marks on a row, a column or a\n");
+    printf("diagonal win.  %c moves first.  Your mark is %c, mine\n",
+           MarkOf(FirstPlayer), MarkOf(Human));
+    printf("is %c.  To move, type the number shown in a free square.\n",
+           MarkOf(Computer));
 }
 
 /*
  * Function: GetUserMove
  * Usage: move = GetUserMove(state);
  * ---------------------------------
- * Reads the user's move, asking again until the move is legal.
+ * Reads the number of a square from the user until it names a
+ * free square of the board.
  */
 
 static moveT GetUserMove(stateT state)
 {
     moveT move;
 
-    printf("Your move.\n");
-    while (TRUE) {
-        printf("What square? ");
+    for (;;) {
+        printf("Your square: ");
         move = GetInteger();
-        if (MoveIsLegal(move, state)) break;
-        printf("That move is illegal.  Try again.\n");
+        if (move >= 1 && move <= NSquares
+            && (FreeSquares(state) & SquareBit(move)) != 0) {
+            return (move);
+        }
+        printf("%d is not the number of a free square.\n", move);
     }
-    return (move);
-}
-
-/*
- * Function: MoveIsLegal
- * Usage: if (MoveIsLegal(move, state)) . . .
- * ------------------------------------------
- * Returns TRUE if the move names an empty square.
- */
-
-static bool MoveIsLegal(moveT move, stateT state)
-{
-    return (move >= 1 && move <= 9 && state->board[move] == ' ');
 }
 
 /*
@@ -380,58 +390,60 @@ static bool MoveIsLegal(moveT move, stateT state)
 
 static moveT ChooseComputerMove(stateT state)
 {
-    int rating;
+    int unused;
 
-    printf("My move.\n");
-    return (FindBestMove(state, 0, &rating));
+    return (FindBestMove(state, 0, &unused));
 }
 
 /*
  * Function: GenerateMoveList
  * Usage: n = GenerateMoveList(state, moveArray);
  * ----------------------------------------------
- * Stores the legal moves of the given state, which are the empty
- * squares, in moveArray and returns how many there are.
+ * Stores the legal moves of the given state, which are the free
+ * squares in increasing order, in moveArray and returns how many
+ * there are.
  */
 
 static int GenerateMoveList(stateT state, moveT moveArray[])
 {
-    int i, nMoves;
+    squareSetT free;
+    moveT square;
+    int count;
 
-    nMoves = 0;
-    for (i = 1; i <= 9; i++) {
-        if (state->board[i] == ' ') moveArray[nMoves++] = (moveT) i;
+    free = FreeSquares(state);
+    count = 0;
+    for (square = 1; square <= NSquares; square++) {
+        if (free & SquareBit(square)) moveArray[count++] = square;
     }
-    return (nMoves);
+    return (count);
 }
 
 /*
  * Function: MakeMove
  * Usage: MakeMove(state, move);
  * -----------------------------
- * Puts the mark of the player to move in the chosen square and
- * passes the turn.
+ * Adds the square to the set of the player to move and passes
+ * the turn.
  */
 
 static void MakeMove(stateT state, moveT move)
 {
-    state->board[move] = PlayerMark(state->whoseTurn);
-    state->whoseTurn = Opponent(state->whoseTurn);
-    state->turnsTaken++;
+    state->marked[state->toMove] |= SquareBit(move);
+    state->toMove = OtherPlayer(state->toMove);
 }
 
 /*
  * Function: RetractMove
  * Usage: RetractMove(state, move);
  * --------------------------------
- * Undoes the effect of MakeMove for the same move.
+ * Undoes the effect of MakeMove for the same move: the turn goes
+ * back to the player who made it, who gives up the square.
  */
 
 static void RetractMove(stateT state, moveT move)
 {
-    state->board[move] = ' ';
-    state->whoseTurn = Opponent(state->whoseTurn);
-    state->turnsTaken--;
+    state->toMove = OtherPlayer(state->toMove);
+    state->marked[state->toMove] &= ~SquareBit(move);
 }
 
 /*
@@ -444,12 +456,12 @@ static void RetractMove(stateT state, moveT move)
 static void AnnounceResult(stateT state)
 {
     DisplayGame(state);
-    if (CheckForWin(state, Human)) {
-        printf("You win\n");
-    } else if (CheckForWin(state, Computer)) {
-        printf("I win\n");
+    if (HasLine(state->marked[Human])) {
+        printf("You have three in a line: you win.\n");
+    } else if (HasLine(state->marked[Computer])) {
+        printf("I have three in a line: I win.\n");
     } else {
-        printf("Cat's game\n");
+        printf("The board is full and nobody has a line: a draw.\n");
     }
 }
 
@@ -457,15 +469,15 @@ static void AnnounceResult(stateT state)
  * Function: GameIsOver
  * Usage: if (GameIsOver(state)) . . .
  * -----------------------------------
- * The game ends when the board is full or a player has completed
- * a line.
+ * The game ends when a player has completed a line or no square
+ * is free.
  */
 
 static bool GameIsOver(stateT state)
 {
-    return (state->turnsTaken == 9
-            || CheckForWin(state, state->whoseTurn)
-            || CheckForWin(state, Opponent(state->whoseTurn)));
+    return (HasLine(state->marked[Human])
+            || HasLine(state->marked[Computer])
+            || FreeSquares(state) == 0);
 }
 
 /*
@@ -478,16 +490,18 @@ static bool GameIsOver(stateT state)
  *
  * 1. A player has three in a row, or the board is full: the game
  *    is over and the rating is WinningPosition, LosingPosition or
- *    NeutralPosition as in the original program.
+ *    NeutralPosition.
  *
  * 2. The player to move has a "threat", that is a line with two
- *    of his or her marks and an empty square.  Playing in that
+ *    of his or her marks and a free square.  Playing in that
  *    square wins at once, so the position is rated ForcedWin.
  *
  * 3. The opponent has threats on two or more different squares.
  *    The player to move has no winning move (case 2) and can
  *    block only one square, so the opponent wins at the next
- *    turn: the position is rated ForcedLoss.
+ *    turn: the position is rated ForcedLoss.  Two lines that need
+ *    the same square are one threat, because one move blocks
+ *    both; this is why the squares are counted and not the lines.
  *
  * 4. Otherwise the outcome is not known, and the rating is the
  *    number of lines still open to the player to move (lines with
@@ -506,112 +520,17 @@ static bool GameIsOver(stateT state)
 
 static int EvaluateStaticPosition(stateT state)
 {
-    playerT player, opponent;
+    squareSetT mine, theirs, free;
 
-    player = state->whoseTurn;
-    opponent = Opponent(player);
-    if (CheckForWin(state, player)) return (WinningPosition);
-    if (CheckForWin(state, opponent)) return (LosingPosition);
-    if (state->turnsTaken == 9) return (NeutralPosition);
-    if (CountThreats(state, player) >= 1) return (ForcedWin);
-    if (CountThreats(state, opponent) >= 2) return (ForcedLoss);
-    return (CountOpenLines(state, player) - CountOpenLines(state, opponent));
-}
-
-/*
- * Function: CountThreats
- * Usage: n = CountThreats(state, player);
- * ---------------------------------------
- * Returns the number of different empty squares in which the
- * given player would complete a line.  Two lines that need the
- * same square count once, because one move blocks both.
- */
-
-static int CountThreats(stateT state, playerT player)
-{
-    bool wins[(3 * 3) + 1];
-    int i, j, square, nMarks, empty, nThreats;
-    char mark;
-
-    mark = PlayerMark(player);
-    for (square = 1; square <= 9; square++) {
-        wins[square] = FALSE;
-    }
-    for (i = 0; i < nWinningLines; i++) {
-        nMarks = 0;
-        empty = 0;
-        for (j = 0; j < 3; j++) {
-            square = winningLines[i][j];
-            if (state->board[square] == mark) {
-                nMarks++;
-            } else if (state->board[square] == ' ') {
-                empty = square;
-            }
-        }
-        if (nMarks == 2 && empty != 0) wins[empty] = TRUE;
-    }
-    nThreats = 0;
-    for (square = 1; square <= 9; square++) {
-        if (wins[square]) nThreats++;
-    }
-    return (nThreats);
-}
-
-/*
- * Function: CountOpenLines
- * Usage: n = CountOpenLines(state, player);
- * -----------------------------------------
- * Returns the number of lines that contain at least one mark of
- * the given player and no mark of the other player, which are the
- * lines the player may still hope to complete.
- */
-
-static int CountOpenLines(stateT state, playerT player)
-{
-    int i, j, nMine, nOther, nLines;
-    char mark, ch;
-
-    mark = PlayerMark(player);
-    nLines = 0;
-    for (i = 0; i < nWinningLines; i++) {
-        nMine = nOther = 0;
-        for (j = 0; j < 3; j++) {
-            ch = state->board[winningLines[i][j]];
-            if (ch == mark) {
-                nMine++;
-            } else if (ch != ' ') {
-                nOther++;
-            }
-        }
-        if (nMine > 0 && nOther == 0) nLines++;
-    }
-    return (nLines);
-}
-
-/*
- * Function: CheckForWin
- * Usage: if (CheckForWin(state, player)) . . .
- * --------------------------------------------
- * Returns TRUE if the given player has completed a line.  No one
- * can do so before the fifth move of the game, which saves most
- * of the work early on.
- */
-
-static bool CheckForWin(stateT state, playerT player)
-{
-    int i;
-    char mark;
-
-    if (state->turnsTaken < 5) return (FALSE);
-    mark = PlayerMark(player);
-    for (i = 0; i < nWinningLines; i++) {
-        if (mark == state->board[winningLines[i][0]]
-            && mark == state->board[winningLines[i][1]]
-            && mark == state->board[winningLines[i][2]]) {
-            return (TRUE);
-        }
-    }
-    return (FALSE);
+    mine = state->marked[state->toMove];
+    theirs = state->marked[OtherPlayer(state->toMove)];
+    free = FreeSquares(state);
+    if (HasLine(mine)) return (WinningPosition);
+    if (HasLine(theirs)) return (LosingPosition);
+    if (free == 0) return (NeutralPosition);
+    if (CompletingSquares(mine, free) != 0) return (ForcedWin);
+    if (SetSize(CompletingSquares(theirs, free)) >= 2) return (ForcedLoss);
+    return (CountLiveLines(mine, theirs) - CountLiveLines(theirs, mine));
 }
 
 /*
@@ -623,17 +542,134 @@ static bool CheckForWin(stateT state, playerT player)
 
 static playerT WhoseTurn(stateT state)
 {
-    return (state->whoseTurn);
+    return (state->toMove);
 }
 
 /*
- * Function: Opponent
- * Usage: opp = Opponent(player);
- * ------------------------------
- * Returns the other player.
+ * Function: OtherPlayer
+ * Usage: other = OtherPlayer(player);
+ * -----------------------------------
+ * Returns the player who is not the given one.
  */
 
-static playerT Opponent(playerT player)
+static playerT OtherPlayer(playerT player)
 {
-    return ((player == Human) ? Computer : Human);
+    return ((playerT) (Human + Computer - player));
+}
+
+/*
+ * Function: MarkOf
+ * Usage: ch = MarkOf(player);
+ * ---------------------------
+ * Returns the letter drawn in the squares of the given player:
+ * X for whoever opens the game, O for the other.
+ */
+
+static char MarkOf(playerT player)
+{
+    return ("XO"[player != FirstPlayer]);
+}
+
+/*
+ * Function: SquareBit
+ * Usage: set = SquareBit(move);
+ * -----------------------------
+ * Returns the set that contains only the square of the move.
+ */
+
+static squareSetT SquareBit(moveT move)
+{
+    return (1u << (move - 1));
+}
+
+/*
+ * Function: FreeSquares
+ * Usage: free = FreeSquares(state);
+ * ---------------------------------
+ * Returns the set of squares that neither player has marked.
+ */
+
+static squareSetT FreeSquares(stateT state)
+{
+    return (EverySquare & ~(state->marked[Human] | state->marked[Computer]));
+}
+
+/*
+ * Function: HasLine
+ * Usage: if (HasLine(own)) . . .
+ * ------------------------------
+ * Returns TRUE if the set of squares contains a whole line.
+ */
+
+static bool HasLine(squareSetT own)
+{
+    int i;
+
+    for (i = 0; i < NLines; i++) {
+        if ((lines[i] & ~own) == 0) return (TRUE);
+    }
+    return (FALSE);
+}
+
+/*
+ * Function: CompletingSquares
+ * Usage: set = CompletingSquares(own, free);
+ * ------------------------------------------
+ * Returns the set of free squares in which the owner of the
+ * squares in own would complete a line.  For each line, missing
+ * is what the owner still lacks; the line is a threat when that
+ * is exactly one square (a nonzero set that becomes empty when
+ * its lowest bit is cleared) and the square is free.
+ */
+
+static squareSetT CompletingSquares(squareSetT own, squareSetT free)
+{
+    squareSetT missing, result;
+    int i;
+
+    result = 0;
+    for (i = 0; i < NLines; i++) {
+        missing = lines[i] & ~own;
+        if (missing != 0 && (missing & (missing - 1)) == 0) {
+            result |= missing & free;
+        }
+    }
+    return (result);
+}
+
+/*
+ * Function: CountLiveLines
+ * Usage: n = CountLiveLines(own, other);
+ * --------------------------------------
+ * Returns the number of lines on which the owner of the squares
+ * in own has at least one mark and the other player has none,
+ * which are the lines the owner may still hope to complete.
+ */
+
+static int CountLiveLines(squareSetT own, squareSetT other)
+{
+    int i, count;
+
+    count = 0;
+    for (i = 0; i < NLines; i++) {
+        if ((lines[i] & own) != 0 && (lines[i] & other) == 0) count++;
+    }
+    return (count);
+}
+
+/*
+ * Function: SetSize
+ * Usage: n = SetSize(set);
+ * ------------------------
+ * Returns the number of squares in the set.
+ */
+
+static int SetSize(squareSetT set)
+{
+    int n;
+
+    for (n = 0; set != 0; set &= set - 1) {
+        n++;
+    }
+    return (n);
 }

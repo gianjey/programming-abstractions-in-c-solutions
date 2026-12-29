@@ -1,8 +1,14 @@
 /*
  * File: symtab.c
  * --------------
- * Implementation of the symtab.h interface as a hash table with
- * separate chaining and a fixed number of buckets.
+ * Implementation of the symtab.h interface, written for this
+ * repository.  The book uses a hash table; this version keeps the
+ * entries in a dynamic array sorted by key.  Lookup is a binary
+ * search, O(log N); entering a new key moves the entries that follow
+ * it, O(N); and the keys are always available in alphabetical order,
+ * which is the order the iterator must deliver.  The tables of this
+ * chapter hold the names of the nodes of small graphs, for which
+ * this is entirely adequate.
  */
 
 #include <stdio.h>
@@ -14,141 +20,179 @@
 #include "itertype.h"
 #include "symtab.h"
 
-#define NBuckets 101
-
 /*
- * Type: cellT
- * -----------
- * One key/value pair in a bucket chain.
+ * Constant: StartingRoom
+ * ----------------------
+ * The number of entries for which a new table has room.
  */
 
-typedef struct cellT {
-    string key;
+#define StartingRoom 16
+
+/*
+ * Type: entryT
+ * ------------
+ * One association: a private copy of the key, and the value.
+ */
+
+typedef struct {
+    string name;
     void *value;
-    struct cellT *link;
-} cellT;
+} entryT;
 
 /*
  * Type: symtabCDT
  * ---------------
- * The header makes the table a collection type.
+ * The array entries has room for room associations; the first used
+ * of them are in use, in increasing order of name.  The header makes
+ * the table a collection type and must come first.
  */
 
 struct symtabCDT {
     iteratorHeaderT header;
-    cellT *buckets[NBuckets];
+    entryT *entries;
+    int used, room;
 };
 
 /* Private function prototypes */
 
-static int Hash(string s);
-static cellT *FindCell(cellT *cp, string key);
-static iteratorADT NewSymtabIterator(void *collection);
+static int Position(symtabADT table, string key, bool *present);
+static void MakeRoomAt(symtabADT table, int index);
+static iteratorADT KeyIterator(void *collection);
 
 /* Exported entries */
 
 symtabADT NewSymbolTable(void)
 {
     symtabADT table;
-    int i;
 
     table = New(symtabADT);
-    EnableIteration(table, NewSymtabIterator);
-    for (i = 0; i < NBuckets; i++) table->buckets[i] = NULL;
+    EnableIteration(table, KeyIterator);
+    table->room = StartingRoom;
+    table->entries = NewArray(table->room, entryT);
+    table->used = 0;
     return (table);
 }
 
 void FreeSymbolTable(symtabADT table)
 {
-    cellT *cp, *next;
     int i;
 
-    for (i = 0; i < NBuckets; i++) {
-        for (cp = table->buckets[i]; cp != NULL; cp = next) {
-            next = cp->link;
-            FreeBlock(cp->key);
-            FreeBlock(cp);
-        }
+    for (i = 0; i < table->used; i++) {
+        FreeBlock(table->entries[i].name);
     }
+    FreeBlock(table->entries);
     FreeBlock(table);
 }
 
 void Enter(symtabADT table, string key, void *value)
 {
-    cellT *cp;
-    int bucket;
+    int index;
+    bool present;
 
-    bucket = Hash(key);
-    cp = FindCell(table->buckets[bucket], key);
-    if (cp == NULL) {
-        cp = New(cellT *);
-        cp->key = CopyString(key);
-        cp->link = table->buckets[bucket];
-        table->buckets[bucket] = cp;
+    index = Position(table, key, &present);
+    if (!present) {
+        MakeRoomAt(table, index);
+        table->entries[index].name = CopyString(key);
     }
-    cp->value = value;
+    table->entries[index].value = value;
 }
 
 void *Lookup(symtabADT table, string key)
 {
-    cellT *cp;
+    int index;
+    bool present;
 
-    cp = FindCell(table->buckets[Hash(key)], key);
-    return ((cp == NULL) ? UNDEFINED : cp->value);
+    index = Position(table, key, &present);
+    return (present ? table->entries[index].value : UNDEFINED);
 }
 
 void MapSymbolTable(symtabFnT fn, symtabADT table, void *clientData)
 {
-    cellT *cp;
     int i;
 
-    for (i = 0; i < NBuckets; i++) {
-        for (cp = table->buckets[i]; cp != NULL; cp = cp->link) {
-            fn(cp->key, cp->value, clientData);
-        }
+    for (i = 0; i < table->used; i++) {
+        fn(table->entries[i].name, table->entries[i].value, clientData);
     }
 }
 
 /* Private functions */
 
 /*
- * Function: Hash
- * --------------
- * Returns the bucket number for the string s.
+ * Function: Position
+ * Usage: index = Position(table, key, &present);
+ * ----------------------------------------------
+ * Binary search for the key.  If the table contains it, present
+ * becomes TRUE and the result is the index of its entry; otherwise
+ * present becomes FALSE and the result is the index at which an
+ * entry for the key belongs.
  */
 
-static int Hash(string s)
+static int Position(symtabADT table, string key, bool *present)
 {
-    unsigned long hashcode;
+    int low, high, middle, sign;
+
+    low = 0;
+    high = table->used;
+    *present = FALSE;
+    while (low < high && !*present) {
+        middle = low + (high - low) / 2;
+        sign = strcmp(key, table->entries[middle].name);
+        if (sign == 0) {
+            *present = TRUE;
+            low = middle;
+        } else if (sign < 0) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    return (low);
+}
+
+/*
+ * Function: MakeRoomAt
+ * Usage: MakeRoomAt(table, index);
+ * --------------------------------
+ * Opens a free entry at the given index by moving the entries from
+ * there on one place up, after doubling the array if it is full.
+ */
+
+static void MakeRoomAt(symtabADT table, int index)
+{
+    entryT *larger;
     int i;
 
-    hashcode = 0;
-    for (i = 0; s[i] != '\0'; i++) {
-        hashcode = hashcode * 31 + (unsigned char) s[i];
+    if (table->used == table->room) {
+        larger = NewArray(2 * table->room, entryT);
+        for (i = 0; i < table->used; i++) {
+            larger[i] = table->entries[i];
+        }
+        FreeBlock(table->entries);
+        table->entries = larger;
+        table->room *= 2;
     }
-    return ((int) (hashcode % NBuckets));
+    for (i = table->used; i > index; i--) {
+        table->entries[i] = table->entries[i - 1];
+    }
+    table->used++;
 }
 
-static cellT *FindCell(cellT *cp, string key)
-{
-    while (cp != NULL && strcmp(cp->key, key) != 0) {
-        cp = cp->link;
-    }
-    return (cp);
-}
+/*
+ * Function: KeyIterator
+ * ---------------------
+ * The function NewIterator calls for a symbol table.  The iterator
+ * delivers the keys; they are already in alphabetical order.
+ */
 
-static iteratorADT NewSymtabIterator(void *collection)
+static iteratorADT KeyIterator(void *collection)
 {
     symtabADT table = collection;
     iteratorADT iterator;
-    cellT *cp;
     int i;
 
-    iterator = NewIteratorList(sizeof (string), StringCmpFn);
-    for (i = 0; i < NBuckets; i++) {
-        for (cp = table->buckets[i]; cp != NULL; cp = cp->link) {
-            AddToIteratorList(iterator, &cp->key);
-        }
+    iterator = NewIteratorList(sizeof (string), UnsortedFn);
+    for (i = 0; i < table->used; i++) {
+        AddToIteratorList(iterator, &table->entries[i].name);
     }
     return (iterator);
 }

@@ -4,38 +4,42 @@
  * Implementation of the stack.h interface.  The elements are kept
  * in a dynamic array that doubles its capacity whenever it fills
  * up, which is the strategy the book describes when it improves
- * its first, fixed-size implementation.
+ * its first, fixed-size implementation.  The code never looks
+ * inside an element, so it works unchanged for any definition of
+ * stackElementT.
  */
 
 #include <stdio.h>
+#include <string.h>
 #include "genlib.h"
 #include "stack.h"
 
 /*
- * Constant: InitialStackSize
+ * Constant: StartingCapacity
  * --------------------------
- * Number of elements allocated for a new stack.
+ * Number of elements for which a new stack has room.
  */
 
-#define InitialStackSize 16
+#define StartingCapacity 16
 
 /*
  * Type: stackCDT
  * --------------
  * Concrete representation of a stack: the array of elements, the
- * number of elements in use and the allocated capacity.  The bottom
- * of the stack is elements[0]; the top is elements[count - 1].
+ * number of elements in use and the number for which the array has
+ * room.  The bottom of the stack is items[0]; the top is
+ * items[depth - 1].
  */
 
 struct stackCDT {
-    stackElementT *elements;
-    int count;
-    int size;
+    stackElementT *items;
+    int depth;
+    int capacity;
 };
 
 /* Private function prototypes */
 
-static void ExpandStack(stackADT stack);
+static void DoubleCapacity(stackADT stack);
 
 /* Exported entries */
 
@@ -44,33 +48,35 @@ stackADT NewStack(void)
     stackADT stack;
 
     stack = New(stackADT);
-    stack->elements = NewArray(InitialStackSize, stackElementT);
-    stack->count = 0;
-    stack->size = InitialStackSize;
+    stack->depth = 0;
+    stack->capacity = StartingCapacity;
+    stack->items = NewArray(stack->capacity, stackElementT);
     return (stack);
 }
 
 void FreeStack(stackADT stack)
 {
-    FreeBlock(stack->elements);
+    FreeBlock(stack->items);
     FreeBlock(stack);
 }
 
 void Push(stackADT stack, stackElementT element)
 {
-    if (stack->count == stack->size) ExpandStack(stack);
-    stack->elements[stack->count++] = element;
+    if (stack->depth >= stack->capacity) DoubleCapacity(stack);
+    stack->items[stack->depth] = element;
+    stack->depth++;
 }
 
 stackElementT Pop(stackADT stack)
 {
-    if (StackIsEmpty(stack)) Error("Pop of an empty stack");
-    return (stack->elements[--stack->count]);
+    if (stack->depth == 0) Error("Pop: the stack is empty");
+    stack->depth--;
+    return (stack->items[stack->depth]);
 }
 
 bool StackIsEmpty(stackADT stack)
 {
-    return (stack->count == 0);
+    return (stack->depth == 0);
 }
 
 bool StackIsFull(stackADT stack)
@@ -80,38 +86,37 @@ bool StackIsFull(stackADT stack)
 
 int StackDepth(stackADT stack)
 {
-    return (stack->count);
+    return (stack->depth);
 }
 
 stackElementT GetStackElement(stackADT stack, int index)
 {
-    if (index < 0 || index >= stack->count) {
-        Error("Non-existent stack element");
+    int top;
+
+    top = stack->depth - 1;
+    if (index < 0 || index > top) {
+        Error("GetStackElement: there is no element at index %d", index);
     }
-    return (stack->elements[stack->count - index - 1]);
+    return (stack->items[top - index]);
 }
 
 /* Private functions */
 
 /*
- * Function: ExpandStack
- * Usage: ExpandStack(stack);
- * --------------------------
- * Doubles the capacity of the stack by allocating a larger array,
- * copying the old elements into it and freeing the old array.
+ * Function: DoubleCapacity
+ * Usage: DoubleCapacity(stack);
+ * -----------------------------
+ * Moves the elements of the stack into a new array twice as large
+ * as the current one and releases the old array.
  */
 
-static void ExpandStack(stackADT stack)
+static void DoubleCapacity(stackADT stack)
 {
-    stackElementT *array;
-    int i, newSize;
+    stackElementT *larger;
 
-    newSize = stack->size * 2;
-    array = NewArray(newSize, stackElementT);
-    for (i = 0; i < stack->count; i++) {
-        array[i] = stack->elements[i];
-    }
-    FreeBlock(stack->elements);
-    stack->elements = array;
-    stack->size = newSize;
+    larger = NewArray(2 * stack->capacity, stackElementT);
+    memcpy(larger, stack->items, stack->depth * sizeof(stackElementT));
+    FreeBlock(stack->items);
+    stack->items = larger;
+    stack->capacity *= 2;
 }

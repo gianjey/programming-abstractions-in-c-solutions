@@ -68,7 +68,7 @@ static void PrintNumber(int n)
 {
     int thousands, rest;
 
-    if (n < 0 || n > MaxNumber) Error("Illegal call to PrintNumber");
+    if (n < 0 || n > MaxNumber) Error("PrintNumber: %d is out of range", n);
     if (n == 0) {
         PrintOneDigit(0);
         return;
@@ -95,7 +95,9 @@ static void PrintThreeDigits(int n)
 {
     int hundreds, rest;
 
-    if (n < 1 || n > 999) Error("Illegal call to PrintThreeDigits");
+    if (n < 1 || n > 999) {
+        Error("PrintThreeDigits: %d is not between 1 and 999", n);
+    }
     hundreds = n / 100;
     rest = n % 100;
     if (hundreds > 0) {
@@ -117,7 +119,9 @@ static void PrintThreeDigits(int n)
 
 static void PrintTwoDigits(int n)
 {
-    if (n < 1 || n > 99) Error("Illegal call to PrintTwoDigits");
+    if (n < 1 || n > 99) {
+        Error("PrintTwoDigits: %d is not between 1 and 99", n);
+    }
     if (n < 10) {
         PrintOneDigit(n);
     } else if (n < 20) {
@@ -135,24 +139,19 @@ static void PrintTwoDigits(int n)
  * Function: PrintTeen
  * Usage: PrintTeen(n);
  * --------------------
- * Displays the name of a number between 10 and 19.
+ * Displays the name of a number between 10 and 19.  The names are
+ * kept in a table indexed by the last digit of the number.
  */
 
 static void PrintTeen(int n)
 {
-    switch (n) {
-      case 10: printf("ten"); break;
-      case 11: printf("eleven"); break;
-      case 12: printf("twelve"); break;
-      case 13: printf("thirteen"); break;
-      case 14: printf("fourteen"); break;
-      case 15: printf("fifteen"); break;
-      case 16: printf("sixteen"); break;
-      case 17: printf("seventeen"); break;
-      case 18: printf("eighteen"); break;
-      case 19: printf("nineteen"); break;
-      default: Error("Illegal call to PrintTeen");
-    }
+    static const char *const teenNames[] = {
+        "ten", "eleven", "twelve", "thirteen", "fourteen",
+        "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"
+    };
+
+    if (n < 10 || n > 19) Error("PrintTeen: %d is not between 10 and 19", n);
+    printf("%s", teenNames[n - 10]);
 }
 
 /*
@@ -165,40 +164,33 @@ static void PrintTeen(int n)
 
 static void PrintTens(int t)
 {
-    switch (t) {
-      case 2: printf("twenty"); break;
-      case 3: printf("thirty"); break;
-      case 4: printf("forty"); break;
-      case 5: printf("fifty"); break;
-      case 6: printf("sixty"); break;
-      case 7: printf("seventy"); break;
-      case 8: printf("eighty"); break;
-      case 9: printf("ninety"); break;
-      default: Error("Illegal call to PrintTens");
-    }
+    static const char *const tensNames[] = {
+        "twenty", "thirty", "forty", "fifty",
+        "sixty", "seventy", "eighty", "ninety"
+    };
+
+    if (t < 2 || t > 9) Error("PrintTens: %d is not between 2 and 9", t);
+    printf("%s", tensNames[t - 2]);
 }
 
 /*
  * Function: PrintOneDigit
  * Usage: PrintOneDigit(d);
  * ------------------------
- * Displays the name of the digit d.  This function has the form
- * suggested in the statement of the exercise.
+ * Displays the name of the digit d.  The statement of the exercise
+ * names this procedure and sketches it as a switch statement with
+ * one clause per digit; here the ten names are stored in a table
+ * instead, like those of PrintTeen and PrintTens, so that the three
+ * procedures differ only in their data.
  */
 
 static void PrintOneDigit(int d)
 {
-    switch (d) {
-      case 0: printf("zero"); break;
-      case 1: printf("one"); break;
-      case 2: printf("two"); break;
-      case 3: printf("three"); break;
-      case 4: printf("four"); break;
-      case 5: printf("five"); break;
-      case 6: printf("six"); break;
-      case 7: printf("seven"); break;
-      case 8: printf("eight"); break;
-      case 9: printf("nine"); break;
-      default: Error("Illegal call to PrintOneDigit");
-    }
+    static const char *const digitNames[] = {
+        "zero", "one", "two", "three", "four",
+        "five", "six", "seven", "eight", "nine"
+    };
+
+    if (d < 0 || d > 9) Error("PrintOneDigit: %d is not a single digit", d);
+    printf("%s", digitNames[d]);
 }

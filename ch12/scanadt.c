@@ -2,11 +2,14 @@
  * File: scanadt.c
  * ---------------
  * Chapter 12 -- support module for exercise 2.
- * This file implements the scanadt.h interface (same interface as
- * the scanner abstraction of Chapter 8 of the book).
+ * This file implements the scanadt.h interface.  The interface has
+ * the names and the behavior of the scanner abstraction of Chapter
+ * 8 of the book; the implementation was written for this
+ * repository.
  */
 
 #include <stdio.h>
+#include <string.h>
 #include <ctype.h>
 #include "genlib.h"
 #include "strlib.h"
@@ -15,23 +18,27 @@
 /*
  * Type: scannerCDT
  * ----------------
- * str is the string being scanned, len its length and cp the index
- * of the next unread character.  savedToken holds the token given
- * back with SaveToken, or NULL if there is none.
+ * text       -- Private copy of the string given to the scanner,
+ *               or NULL as long as no string has been given
+ * unread     -- Address, inside text, of the first character that
+ *               no token has used yet (the terminating null
+ *               character when the string is exhausted)
+ * pushedBack -- Token handed back by the client with SaveToken and
+ *               not yet read again, or NULL
+ * skipBlanks -- TRUE when whitespace is not to be reported
  */
 
 struct scannerCDT {
-    string str;
-    int len;
-    int cp;
-    string savedToken;
-    spaceOptionT spaceOption;
+    string text;
+    char *unread;
+    string pushedBack;
+    bool skipBlanks;
 };
 
 /* Private function prototypes */
 
-static void SkipSpaces(scannerADT scanner);
-static int ScanToEndOfIdentifier(scannerADT scanner);
+static char *NextTokenStart(scannerADT scanner, string caller);
+static bool IsWordChar(char ch);
 
 /* Exported entries */
 
@@ -40,116 +47,131 @@ scannerADT NewScanner(void)
     scannerADT scanner;
 
     scanner = New(scannerADT);
-    scanner->str = NULL;
-    scanner->len = 0;
-    scanner->cp = 0;
-    scanner->savedToken = NULL;
-    scanner->spaceOption = PreserveSpaces;
+    scanner->text = scanner->unread = NULL;
+    scanner->pushedBack = NULL;
+    scanner->skipBlanks = FALSE;
     return (scanner);
 }
 
 void FreeScanner(scannerADT scanner)
 {
-    if (scanner->str != NULL) FreeBlock(scanner->str);
+    if (scanner->text != NULL) FreeBlock(scanner->text);
     FreeBlock(scanner);
 }
 
 void SetScannerString(scannerADT scanner, string str)
 {
-    if (scanner->str != NULL) FreeBlock(scanner->str);
-    scanner->str = CopyString(str);
-    scanner->len = StringLength(str);
-    scanner->cp = 0;
-    scanner->savedToken = NULL;
+    string copy;
+
+    copy = CopyString(str);
+    if (scanner->text != NULL) FreeBlock(scanner->text);
+    scanner->text = scanner->unread = copy;
+    scanner->pushedBack = NULL;
 }
+
+/*
+ * Implementation notes: ReadToken
+ * -------------------------------
+ * A pushed-back token takes precedence over the string.  Otherwise
+ * the token runs from the first unread character up to, but not
+ * including, the character at address limit: one character further
+ * on, or the end of the word if the token starts with a letter or
+ * a digit.
+ */
 
 string ReadToken(scannerADT scanner)
 {
+    char *start, *limit;
     string token;
-    int start, finish;
 
-    if (scanner->str == NULL) {
-        Error("SetScannerString has not been called");
-    }
-    if (scanner->savedToken != NULL) {
-        token = scanner->savedToken;
-        scanner->savedToken = NULL;
+    start = NextTokenStart(scanner, "ReadToken");
+    if (scanner->pushedBack != NULL) {
+        token = scanner->pushedBack;
+        scanner->pushedBack = NULL;
         return (token);
     }
-    if (scanner->spaceOption == IgnoreSpaces) SkipSpaces(scanner);
-    start = finish = scanner->cp;
-    if (start >= scanner->len) return (CopyString(""));
-    if (isalnum((unsigned char) scanner->str[start])) {
-        finish = ScanToEndOfIdentifier(scanner);
-    } else {
-        scanner->cp++;
+    if (*start == '\0') return (CopyString(""));
+    limit = start + 1;
+    if (IsWordChar(*start)) {
+        while (IsWordChar(*limit)) limit++;
     }
-    return (SubString(scanner->str, start, finish));
+    scanner->unread = limit;
+    token = GetBlock(limit - start + 1);
+    memcpy(token, start, limit - start);
+    token[limit - start] = '\0';
+    return (token);
 }
 
 bool MoreTokensExist(scannerADT scanner)
 {
-    if (scanner->str == NULL) {
-        Error("SetScannerString has not been called");
+    char *start;
+
+    start = NextTokenStart(scanner, "MoreTokensExist");
+    if (scanner->pushedBack != NULL) {
+        return (scanner->pushedBack[0] != '\0');
     }
-    if (scanner->savedToken != NULL) {
-        return (!StringEqual(scanner->savedToken, ""));
-    }
-    if (scanner->spaceOption == IgnoreSpaces) SkipSpaces(scanner);
-    return (scanner->cp < scanner->len);
+    return (*start != '\0');
 }
 
 void SaveToken(scannerADT scanner, string token)
 {
-    if (scanner->str == NULL) {
-        Error("SetScannerString has not been called");
+    if (scanner->text == NULL) {
+        Error("SaveToken: the scanner has no string to scan");
     }
-    if (scanner->savedToken != NULL) {
-        Error("Token has already been saved");
+    if (scanner->pushedBack != NULL) {
+        Error("SaveToken: only one token can be saved at a time");
     }
-    scanner->savedToken = token;
+    scanner->pushedBack = token;
 }
 
 void SetScannerSpaceOption(scannerADT scanner, spaceOptionT option)
 {
-    scanner->spaceOption = option;
+    scanner->skipBlanks = (option == IgnoreSpaces);
 }
 
 spaceOptionT GetScannerSpaceOption(scannerADT scanner)
 {
-    return (scanner->spaceOption);
+    return ((scanner->skipBlanks) ? IgnoreSpaces : PreserveSpaces);
 }
 
 /* Private functions */
 
 /*
- * Function: SkipSpaces
- * Usage: SkipSpaces(scanner);
- * ---------------------------
- * Advances the scanner position past any whitespace characters.
+ * Function: NextTokenStart
+ * Usage: start = NextTokenStart(scanner, "ReadToken");
+ * ----------------------------------------------------
+ * Returns the address at which the next token taken from the string
+ * begins.  The function first checks that the scanner has a string
+ * (the second argument is the name of the exported function, for
+ * the error message).  If a token has been pushed back the string
+ * is left alone; otherwise, when whitespace is being ignored, the
+ * unread position moves past it, so that the result points either
+ * to the first character of a token or to the end of the string.
  */
 
-static void SkipSpaces(scannerADT scanner)
+static char *NextTokenStart(scannerADT scanner, string caller)
 {
-    while (scanner->cp < scanner->len
-           && isspace((unsigned char) scanner->str[scanner->cp])) {
-        scanner->cp++;
+    if (scanner->text == NULL) {
+        Error("%s: the scanner has no string to scan", caller);
     }
+    if (scanner->pushedBack == NULL && scanner->skipBlanks) {
+        while (isspace((unsigned char) *scanner->unread)) {
+            scanner->unread++;
+        }
+    }
+    return (scanner->unread);
 }
 
 /*
- * Function: ScanToEndOfIdentifier
- * Usage: finish = ScanToEndOfIdentifier(scanner);
- * -----------------------------------------------
- * Advances the scanner position to the end of a run of letters and
- * digits and returns the index of the last character of the run.
+ * Function: IsWordChar
+ * Usage: if (IsWordChar(ch)) . . .
+ * --------------------------------
+ * Returns TRUE if ch is a letter or a digit, the characters that
+ * are grouped into multicharacter tokens.  The null character at
+ * the end of the string is neither.
  */
 
-static int ScanToEndOfIdentifier(scannerADT scanner)
+static bool IsWordChar(char ch)
 {
-    while (scanner->cp < scanner->len
-           && isalnum((unsigned char) scanner->str[scanner->cp])) {
-        scanner->cp++;
-    }
-    return (scanner->cp - 1);
+    return (isalnum((unsigned char) ch) != 0);
 }

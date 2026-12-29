@@ -16,7 +16,8 @@
  *      keys except the largest few;
  *   3. it performs a long random sequence of insertions,
  *      deletions and searches;
- *   4. it deletes everything and frees the tree.
+ *   4. it deletes two thirds of the remaining keys and frees
+ *      the tree with the nodes that are left.
  *
  * After each operation the result is compared with what the
  * flags predict, and at regular intervals the whole tree is

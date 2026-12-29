@@ -13,12 +13,12 @@
 /*
  * Constants
  * ---------
- * LowerLimit -- First number in the sum
- * UpperLimit -- Last number in the sum
+ * FirstTerm -- Smallest integer included in the sum
+ * LastTerm  -- Largest integer included in the sum
  */
 
-#define LowerLimit 1
-#define UpperLimit 100
+#define FirstTerm 1
+#define LastTerm 100
 
 /* Main program */
 
@@ -27,10 +27,10 @@ int main(void)
     int i, sum;
 
     sum = 0;
-    for (i = LowerLimit; i <= UpperLimit; i++) {
+    for (i = FirstTerm; i <= LastTerm; i++) {
         sum += i;
     }
     printf("The sum of the numbers from %d to %d is %d\n",
-           LowerLimit, UpperLimit, sum);
+           FirstTerm, LastTerm, sum);
     return 0;
 }

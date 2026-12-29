@@ -3,9 +3,9 @@
  * ------------
  * Chapter 7, programming exercise 3.
  * This program measures the time required by SortIntegerArray
- * (implemented here with the selection sort algorithm, as in the
- * first version shown in the chapter) for a predefined set of
- * array sizes and displays the results as a table.
+ * (implemented here with a selection sort, the first algorithm
+ * discussed in the chapter) for a predefined set of array sizes
+ * and displays the results as a table.
  *
  * Because sorting a small array takes far less than one tick of
  * the system clock, the function TimeSort repeats the experiment
@@ -31,8 +31,6 @@
 /* Function prototypes */
 
 void SortIntegerArray(int array[], int n);
-static int FindSmallestInteger(int array[], int low, int high);
-static void SwapIntegerElements(int array[], int p1, int p2);
 static double TimeSort(int n);
 static double TimeRepetitions(int data[], int work[], int n,
                               int reps, bool sortFlag);
@@ -154,54 +152,27 @@ static double CurrentTime(void)
  * Usage: SortIntegerArray(array, n);
  * ----------------------------------
  * This function sorts the first n elements of array into
- * increasing order using the selection sort algorithm: for each
- * position in turn, it finds the smallest of the remaining values
- * and exchanges it with the value in that position.
+ * increasing order with a selection sort that fills the array
+ * from the back.  The elements from position end + 1 onward are
+ * the largest ones, already in their final places.  Each pass
+ * looks through positions 0 to end for the largest value that is
+ * left and exchanges it with the value at position end, which
+ * makes the finished part one element longer.  When only position
+ * 0 is left, the value in it is the smallest and nothing remains
+ * to be done.
  */
 
 void SortIntegerArray(int array[], int n)
 {
-    int lh, rh;
+    int end, i, largest, held;
 
-    for (lh = 0; lh < n; lh++) {
-        rh = FindSmallestInteger(array, lh, n - 1);
-        SwapIntegerElements(array, lh, rh);
+    for (end = n - 1; end > 0; end--) {
+        largest = 0;
+        for (i = 1; i <= end; i++) {
+            if (array[i] > array[largest]) largest = i;
+        }
+        held = array[end];
+        array[end] = array[largest];
+        array[largest] = held;
     }
-}
-
-/*
- * Function: FindSmallestInteger
- * Usage: index = FindSmallestInteger(array, low, high);
- * -----------------------------------------------------
- * This function returns the index of the smallest value in the
- * part of array between the index positions low and high,
- * inclusive.
- */
-
-static int FindSmallestInteger(int array[], int low, int high)
-{
-    int i, spos;
-
-    spos = low;
-    for (i = low + 1; i <= high; i++) {
-        if (array[i] < array[spos]) spos = i;
-    }
-    return (spos);
-}
-
-/*
- * Function: SwapIntegerElements
- * Usage: SwapIntegerElements(array, p1, p2);
- * ------------------------------------------
- * This function exchanges the elements of array at index
- * positions p1 and p2.
- */
-
-static void SwapIntegerElements(int array[], int p1, int p2)
-{
-    int tmp;
-
-    tmp = array[p1];
-    array[p1] = array[p2];
-    array[p2] = tmp;
 }

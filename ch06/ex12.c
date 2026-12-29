@@ -9,8 +9,9 @@
  *
  * The program has the general structure of Figure 6-6 in the
  * book: the main program and the functions FindBestMove and
- * EvaluatePosition follow the general minimax code of that figure
- * (they are the same as in ex10.c), while the types stateT and
+ * EvaluatePosition are the general minimax code (same roles and
+ * prototypes as in that figure, code written for these solutions;
+ * they are the same as in ex10.c), while the types stateT and
  * moveT and the game-specific functions describe three-row nim.
  * The starting configuration is given by the array initialCoins
  * and can be changed there; the number of rows is the constant
@@ -117,6 +118,7 @@ typedef struct {
 /* Private function prototypes */
 
 static moveT FindBestMove(stateT state, int depth, int *pRating);
+static moveT NextMove(stateT state);
 static int EvaluatePosition(stateT state, int depth);
 static stateT NewGame(void);
 static void DisplayGame(stateT state);
@@ -132,96 +134,105 @@ static void AnnounceResult(stateT state);
 static bool GameIsOver(stateT state);
 static int EvaluateStaticPosition(stateT state);
 static playerT WhoseTurn(stateT state);
-static playerT Opponent(playerT player);
+static playerT OtherPlayer(playerT player);
 static int CoinsLeft(stateT state);
 
 /*
  * Main program
  * ------------
- * The general main program for two-player games: the players
- * move in turn until the game is over.  Nothing here depends on
- * the game being nim.
+ * Game-independent driver: it shows the position and applies the
+ * move of whoever is to play until the game reports that it has
+ * ended.  Nothing here knows that the game is nim.
  */
 
 int main(void)
 {
     stateT state;
-    moveT move;
 
     GiveInstructions();
-    state = NewGame();
-    while (!GameIsOver(state)) {
+    for (state = NewGame(); !GameIsOver(state); ) {
         DisplayGame(state);
-        switch (WhoseTurn(state)) {
-          case Human:
-            move = GetUserMove(state);
-            break;
-          case Computer:
-            move = ChooseComputerMove(state);
-            DisplayMove(move);
-            break;
-        }
-        MakeMove(state, move);
+        MakeMove(state, NextMove(state));
     }
     AnnounceResult(state);
     return (0);
 }
 
 /*
+ * Function: NextMove
+ * Usage: move = NextMove(state);
+ * ------------------------------
+ * Obtains the move of the player whose turn it is: the user is
+ * asked for one, the computer works its own out and announces it.
+ */
+
+static moveT NextMove(stateT state)
+{
+    moveT move;
+
+    if (WhoseTurn(state) == Human) return (GetUserMove(state));
+    move = ChooseComputerMove(state);
+    DisplayMove(move);
+    return (move);
+}
+
+/*
  * Function: FindBestMove
  * Usage: move = FindBestMove(state, depth, pRating);
  * --------------------------------------------------
- * General minimax search.  The function tries every legal move of
- * the player to move, rates the position each one leaves to the
- * opponent, and returns the move that leaves the opponent the
- * position with the lowest rating.  The rating of that move for
- * the player who makes it, which is the negative of the
- * opponent's rating, is stored in *pRating.  The search stops as
- * soon as a move is found that leaves the opponent in a lost
- * position, because no move can do better.  The depth argument
- * counts how many moves ahead of the real position the search is.
+ * Minimax search, independent of the game.  Each legal move is
+ * tried on the state, the position it hands to the opponent is
+ * rated from the opponent's side, and the move is taken back.
+ * The answer is the first move in the list whose reply rating is
+ * the lowest; *pRating receives that rating with the sign
+ * changed, which is what the move is worth to the player making
+ * it.  Nothing can beat a move that leaves the opponent lost, so
+ * the loop ends there.  depth is the distance, in moves, from the
+ * position actually on the table.
  */
 
 static moveT FindBestMove(stateT state, int depth, int *pRating)
 {
-    moveT moveArray[MaxMoves], move, bestMove;
-    int i, nMoves, rating, minRating;
+    moveT candidates[MaxMoves];
+    int count, k, chosen, reply, lowestReply;
 
-    nMoves = GenerateMoveList(state, moveArray);
-    if (nMoves == 0) Error("No moves available");
-    minRating = WinningPosition + 1;
-    for (i = 0; i < nMoves && minRating != LosingPosition; i++) {
-        move = moveArray[i];
-        MakeMove(state, move);
-        rating = EvaluatePosition(state, depth + 1);
-        if (rating < minRating) {
-            bestMove = move;
-            minRating = rating;
+    count = GenerateMoveList(state, candidates);
+    if (count == 0) Error("FindBestMove: the player to move has no move");
+    chosen = -1;
+    lowestReply = 0;
+    for (k = 0; k < count; k++) {
+        MakeMove(state, candidates[k]);
+        reply = EvaluatePosition(state, depth + 1);
+        RetractMove(state, candidates[k]);
+        if (chosen < 0 || reply < lowestReply) {
+            chosen = k;
+            lowestReply = reply;
         }
-        RetractMove(state, move);
+        if (lowestReply <= LosingPosition) break;
     }
-    *pRating = -minRating;
-    return (bestMove);
+    *pRating = -lowestReply;
+    return (candidates[chosen]);
 }
 
 /*
  * Function: EvaluatePosition
  * Usage: rating = EvaluatePosition(state, depth);
  * -----------------------------------------------
- * Rates a position for the player who is about to move in it.  A
- * finished game, or a position at the depth limit, is rated
- * without looking ahead; any other position is worth what its
- * best move is worth.
+ * Rates a position for the player about to move in it.  While
+ * the game is still open and the depth limit has not been
+ * reached, the position is worth what its best move is worth;
+ * otherwise it is rated as it stands.
  */
 
 static int EvaluatePosition(stateT state, int depth)
 {
     int rating;
 
-    if (GameIsOver(state) || depth >= MaxDepth) {
-        return (EvaluateStaticPosition(state));
+    if (depth < MaxDepth && !GameIsOver(state)) {
+        (void) FindBestMove(state, depth, &rating);
+    } else {
+        rating = EvaluateStaticPosition(state);
     }
-    (void) FindBestMove(state, depth, &rating);
     return (rating);
 }
 
@@ -294,11 +305,10 @@ static void DisplayMove(moveT move)
 
 static void GiveInstructions(void)
 {
-    printf("Hello.  Welcome to the game of nim.\n");
-    printf("In this game, the coins are arranged in %d rows.\n", NRows);
-    printf("On each turn, you and I will alternately take any\n");
-    printf("number of coins, as long as they all come from the\n");
-    printf("same row.  The player who takes the last coin loses.\n");
+    printf("Hello.  This is nim played with %d rows of coins.\n", NRows);
+    printf("We take turns removing as many coins as we like, at\n");
+    printf("least one, all from a single row.  Whoever has to take\n");
+    printf("the last coin loses.\n");
 }
 
 /*
@@ -386,7 +396,7 @@ static int GenerateMoveList(stateT state, moveT moveArray[])
 static void MakeMove(stateT state, moveT move)
 {
     state->coins[move.row] -= move.nTaken;
-    state->whoseTurn = Opponent(state->whoseTurn);
+    state->whoseTurn = OtherPlayer(state->whoseTurn);
 }
 
 /*
@@ -399,7 +409,7 @@ static void MakeMove(stateT state, moveT move)
 static void RetractMove(stateT state, moveT move)
 {
     state->coins[move.row] += move.nTaken;
-    state->whoseTurn = Opponent(state->whoseTurn);
+    state->whoseTurn = OtherPlayer(state->whoseTurn);
 }
 
 /*
@@ -462,15 +472,15 @@ static playerT WhoseTurn(stateT state)
 }
 
 /*
- * Function: Opponent
- * Usage: opp = Opponent(player);
- * ------------------------------
- * Returns the other player.
+ * Function: OtherPlayer
+ * Usage: other = OtherPlayer(player);
+ * -----------------------------------
+ * Returns the player who is not the given one.
  */
 
-static playerT Opponent(playerT player)
+static playerT OtherPlayer(playerT player)
 {
-    return ((player == Human) ? Computer : Human);
+    return ((playerT) (Human + Computer - player));
 }
 
 /*

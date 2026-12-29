@@ -18,7 +18,11 @@
  * Quicksort followed by an insertion sort pass that has nothing
  * left to do.
  *
- * The Quicksort part follows the implementation in the chapter.
+ * The code is written for this repository.  The Quicksort part
+ * works on index ranges of the one array and uses the first
+ * element of the range as its pivot, like the version in the
+ * chapter, but moves elements into a free slot instead of
+ * exchanging pairs.
  */
 
 #include <stdio.h>
@@ -55,8 +59,8 @@ static int threshold = 12;
 /* Function prototypes */
 
 void SortIntegerArray(int array[], int n);
-static void PartialQuicksort(int array[], int n);
-static int Partition(int array[], int n);
+static void PartialQuicksort(int array[], int first, int last);
+static int Partition(int array[], int first, int last);
 static void InsertionSort(int array[], int n);
 static void RunRandomTests(void);
 static double TimeSort(int n);
@@ -98,70 +102,86 @@ int main(void)
  * Usage: SortIntegerArray(array, n);
  * ----------------------------------
  * This function sorts the first n elements of array into
- * increasing order.  It first calls PartialQuicksort, which
- * brings every element close to its final position, and then
- * makes one pass of insertion sort over the whole array.
+ * increasing order.  It first calls PartialQuicksort on the whole
+ * array, which brings every element close to its final position,
+ * and then makes one pass of insertion sort over the same
+ * elements.
  */
 
 void SortIntegerArray(int array[], int n)
 {
-    PartialQuicksort(array, n);
+    PartialQuicksort(array, 0, n - 1);
     InsertionSort(array, n);
 }
 
 /*
  * Function: PartialQuicksort
- * Usage: PartialQuicksort(array, n);
- * ----------------------------------
- * This function has the structure of Quicksort, except that it
- * returns without doing anything when the array has fewer than
- * threshold elements.  On return, the array is divided into
- * blocks of fewer than threshold elements (separated by pivots
- * that are already in their final positions); the blocks are in
- * the correct order, although the elements inside a block are
- * not.
+ * Usage: PartialQuicksort(array, first, last);
+ * --------------------------------------------
+ * This function applies Quicksort to the elements of array in
+ * positions first to last, inclusive, except that it returns
+ * without doing anything when the range has fewer than threshold
+ * elements.  On return, the range is divided into blocks of fewer
+ * than threshold elements (separated by pivots that are already
+ * in their final positions); the blocks are in the correct order,
+ * although the elements inside a block are not.
  */
 
-static void PartialQuicksort(int array[], int n)
+static void PartialQuicksort(int array[], int first, int last)
 {
-    int boundary;
+    int size, pivotIndex;
 
-    if (n < 2 || n < threshold) return;
-    boundary = Partition(array, n);
-    PartialQuicksort(array, boundary);
-    PartialQuicksort(array + boundary + 1, n - boundary - 1);
+    size = last - first + 1;
+    if (size < 2 || size < threshold) return;
+    pivotIndex = Partition(array, first, last);
+    PartialQuicksort(array, first, pivotIndex - 1);
+    PartialQuicksort(array, pivotIndex + 1, last);
 }
 
 /*
  * Function: Partition
- * Usage: boundary = Partition(array, n);
- * --------------------------------------
- * This function rearranges the elements of array around a pivot,
- * which is the value originally in position 0, and returns the
- * index at which the pivot ends up.  Every element to the left of
- * that index is smaller than the pivot, and every element to its
- * right is at least as large.
+ * Usage: pivotIndex = Partition(array, first, last);
+ * --------------------------------------------------
+ * This function rearranges the elements of array in positions
+ * first to last around a pivot, which is the value found in
+ * position first, and returns the index at which the pivot ends
+ * up.  Every element of the range before that index is smaller
+ * than the pivot, and every element after it is at least as
+ * large.
+ *
+ * The elements are moved without exchanges.  Taking the pivot
+ * out leaves a free slot at the left end.  The function looks
+ * leftward from the right end for a value smaller than the pivot
+ * and moves it into the slot, which frees the position it came
+ * from; then it looks rightward from the left end for a value
+ * that is not smaller than the pivot and moves that one into the
+ * new slot.  The two searches alternate, each resuming where it
+ * stopped, until every element has been examined once.  The slot
+ * that is free at that point has only smaller values before it
+ * and only values at least as large after it, so it is where the
+ * pivot belongs.
  */
 
-static int Partition(int array[], int n)
+static int Partition(int array[], int first, int last)
 {
-    int lh, rh, pivot, tmp;
+    int pivot, slot, up, down;
 
-    pivot = array[0];
-    lh = 1;
-    rh = n - 1;
+    pivot = array[first];
+    slot = first;
+    up = first + 1;
+    down = last;
     while (TRUE) {
-        while (lh < rh && array[rh] >= pivot) rh--;
-        while (lh < rh && array[lh] < pivot) lh++;
-        if (lh == rh) break;
-        tmp = array[lh];
-        array[lh] = array[rh];
-        array[rh] = tmp;
+        while (down >= up && array[down] >= pivot) down--;
+        if (down < up) break;
+        array[slot] = array[down];
+        slot = down--;
+        while (up <= down && array[up] < pivot) up++;
+        if (up > down) break;
+        array[slot] = array[up];
+        slot = up++;
     }
-    if (array[lh] >= pivot) return (0);
-    array[0] = array[lh];
-    array[lh] = pivot;
-    return (lh);
+    array[slot] = pivot;
+    return (slot);
 }
 
 /*

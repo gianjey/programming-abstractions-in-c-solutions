@@ -3,12 +3,19 @@
  * -------------
  * Chapter 10, exercise 4 (list version).
  *
- * Linked-list implementation of the queue.h interface, with
- * the representation the book uses for its list-based queue
- * (a chain of cells and pointers to its first and last cell),
- * plus the function ReverseQueue, written on the
- * implementation side: it redirects the links of the existing
- * cells and allocates nothing.
+ * Linked-list implementation of the queue.h interface, plus
+ * the function ReverseQueue, written on the implementation
+ * side: it redirects the links of the existing cells and
+ * allocates nothing.
+ *
+ * The code was written for this repository and does not use
+ * the head-and-tail layout of the book's list version.  The
+ * cells form a circle: each one points to the element that
+ * entered the queue after it, and the newest element points
+ * back to the oldest.  The queue record then needs a single
+ * pointer, to the newest cell, because the oldest one is only
+ * one link away from it.  Both ends are reached in constant
+ * time.
  *
  * If the symbol ClientSideReverse is defined when this file is
  * compiled, ReverseQueue is left out, so that the client-side
@@ -20,26 +27,29 @@
 #include "queue.h"
 
 /*
- * Type: cellT
+ * Type: nodeT
  * -----------
- * One cell of the chain.
+ * One cell of the circle: the element and the pointer to the
+ * cell of the element that arrived next (for the newest
+ * element, the cell of the oldest one).
  */
 
-typedef struct cellT {
-    queueElementT value;
-    struct cellT *link;
-} cellT;
+typedef struct nodeT {
+    struct nodeT *after;
+    queueElementT item;
+} nodeT;
 
 /*
  * Type: queueCDT
  * --------------
- * The queue is empty when head is NULL; tail is then not
- * meaningful.
+ * newest  -- cell of the element enqueued last, or NULL when
+ *            the queue is empty
+ * length  -- number of cells in the circle
  */
 
 struct queueCDT {
-    cellT *head;
-    cellT *tail;
+    nodeT *newest;
+    int length;
 };
 
 /* Exported entries */
@@ -49,53 +59,74 @@ queueADT NewQueue(void)
     queueADT queue;
 
     queue = New(queueADT);
-    queue->head = NULL;
-    queue->tail = NULL;
+    queue->length = 0;
+    queue->newest = NULL;
     return (queue);
 }
 
 void FreeQueue(queueADT queue)
 {
-    cellT *cp, *next;
-
-    for (cp = queue->head; cp != NULL; cp = next) {
-        next = cp->link;
-        FreeBlock(cp);
+    while (queue->length > 0) {
+        (void) Dequeue(queue);
     }
     FreeBlock(queue);
 }
 
+/*
+ * Implementation notes: Enqueue
+ * -----------------------------
+ * The new cell is spliced into the circle between the newest
+ * cell and the oldest one, and becomes the newest.  In an
+ * empty queue it forms a circle by itself.
+ */
+
 void Enqueue(queueADT queue, queueElementT element)
 {
-    cellT *cp;
+    nodeT *node;
 
-    cp = New(cellT *);
-    cp->value = element;
-    cp->link = NULL;
-    if (queue->head == NULL) {
-        queue->head = cp;
+    node = New(nodeT *);
+    node->item = element;
+    if (queue->newest == NULL) {
+        node->after = node;
     } else {
-        queue->tail->link = cp;
+        node->after = queue->newest->after;
+        queue->newest->after = node;
     }
-    queue->tail = cp;
+    queue->newest = node;
+    queue->length++;
 }
+
+/*
+ * Implementation notes: Dequeue
+ * -----------------------------
+ * The oldest cell is the one after the newest.  It is taken
+ * out of the circle by making the newest cell point past it;
+ * if it was the only cell, the queue becomes empty instead.
+ */
 
 queueElementT Dequeue(queueADT queue)
 {
-    queueElementT result;
-    cellT *cp;
+    nodeT *oldest;
+    queueElementT item;
 
-    cp = queue->head;
-    if (cp == NULL) Error("Dequeue: queue is empty");
-    result = cp->value;
-    queue->head = cp->link;
-    FreeBlock(cp);
-    return (result);
+    if (queue->length == 0) {
+        Error("Dequeue called on an empty queue");
+    }
+    oldest = queue->newest->after;
+    if (oldest == queue->newest) {
+        queue->newest = NULL;
+    } else {
+        queue->newest->after = oldest->after;
+    }
+    item = oldest->item;
+    FreeBlock(oldest);
+    queue->length--;
+    return (item);
 }
 
 bool QueueIsEmpty(queueADT queue)
 {
-    return (queue->head == NULL);
+    return (queue->length == 0);
 }
 
 bool QueueIsFull(queueADT queue)
@@ -105,54 +136,54 @@ bool QueueIsFull(queueADT queue)
 
 int QueueLength(queueADT queue)
 {
-    cellT *cp;
-    int n;
-
-    n = 0;
-    for (cp = queue->head; cp != NULL; cp = cp->link) {
-        n++;
-    }
-    return (n);
+    return (queue->length);
 }
 
 queueElementT GetQueueElement(queueADT queue, int index)
 {
-    cellT *cp;
-    int i;
+    nodeT *node;
 
-    if (index < 0) Error("GetQueueElement: index out of range");
-    cp = queue->head;
-    for (i = 0; i < index && cp != NULL; i++) {
-        cp = cp->link;
+    if (index < 0 || index >= queue->length) {
+        Error("GetQueueElement: index out of range");
     }
-    if (cp == NULL) Error("GetQueueElement: index out of range");
-    return (cp->value);
+    node = queue->newest->after;
+    while (index-- > 0) {
+        node = node->after;
+    }
+    return (node->item);
 }
 
 /*
  * Implementation notes: ReverseQueue (list version)
  * -------------------------------------------------
- * The function walks down the chain once and makes every cell
- * point to the cell that used to precede it.  The variable
- * prev is the start of the part already reversed.  The old
- * first cell becomes the last one (its link ends up NULL) and
- * the old last cell becomes the first.
+ * Reversing the queue means reversing the direction of the
+ * circle: every cell must point to the cell that used to point
+ * to it.  The function goes around once, starting from the
+ * oldest cell, whose predecessor in the circle is the newest
+ * one.  When it is back at the starting point, the cell that
+ * was the oldest has become the newest (its link now leads to
+ * the former newest cell, which is the new head of the queue),
+ * so only the pointer in the queue record remains to be
+ * changed.  Queues of fewer than two elements are left alone.
  */
 
 #ifndef ClientSideReverse
 
 void ReverseQueue(queueADT queue)
 {
-    cellT *cp, *prev, *next;
+    nodeT *start, *node, *before, *following;
 
-    prev = NULL;
-    for (cp = queue->head; cp != NULL; cp = next) {
-        next = cp->link;
-        cp->link = prev;
-        prev = cp;
-    }
-    queue->tail = queue->head;
-    queue->head = prev;
+    if (queue->length < 2) return;
+    start = queue->newest->after;
+    before = queue->newest;
+    node = start;
+    do {
+        following = node->after;
+        node->after = before;
+        before = node;
+        node = following;
+    } while (node != start);
+    queue->newest = start;
 }
 
 #endif

@@ -40,26 +40,22 @@ public class Line extends Shape
 
     public Line(int x0, int y0, int x1, int y1)
     {
+        super(boxBetween(x0, y0, x1, y1));
         this.x0 = x0;
         this.y0 = y0;
         this.x1 = x1;
         this.y1 = y1;
-        x = Math.min(x0, x1);
-        y = Math.min(y0, y1);
-        width = Math.abs(x1 - x0);
-        height = Math.abs(y1 - y0);
     }
 
     /*
-     * Public method: draw
-     * -------------------
+     * Protected method: paintBoundary
+     * -------------------------------
      * Draws the line.  There is nothing to fill, so a filled
      * line looks like any other line of its color.
      */
 
-    public void draw(Graphics g)
+    protected void paintBoundary(Graphics g)
     {
-        g.setColor(color);
         g.drawLine(x0, y0, x1, y1);
     }
 
@@ -85,20 +81,16 @@ public class Line extends Shape
     {
         double onLine;
 
-        if (width == 0 && height == 0) {
+        if (wide() == 0 && high() == 0) {
             return (Math.abs(x - x0) <= Tolerance
                     && Math.abs(y - y0) <= Tolerance);
         }
-        if (width >= height) {
-            if (x < this.x - Tolerance || x > this.x + width + Tolerance) {
-                return (false);
-            }
+        if (wide() >= high()) {
+            if (!spansColumn(x, Tolerance)) return (false);
             onLine = y0 + (double) (y1 - y0) * (x - x0) / (x1 - x0);
             return (Math.abs(y - onLine) <= Tolerance);
         } else {
-            if (y < this.y - Tolerance || y > this.y + height + Tolerance) {
-                return (false);
-            }
+            if (!spansRow(y, Tolerance)) return (false);
             onLine = x0 + (double) (x1 - x0) * (y - y0) / (y1 - y0);
             return (Math.abs(x - onLine) <= Tolerance);
         }

@@ -25,12 +25,10 @@
 /*
  * Type: sexpADT
  * -------------
- * An s-expression is one of the following:
- *
- * 1. The constant NIL
- * 2. A number, defined by its value
- * 3. An atom, defined uniquely by its name
- * 4. A dotted pair of two s-expressions
+ * Abstract type of an s-expression.  A value of this type is NIL,
+ * a number, an atom (there is only one atom of each name) or a
+ * dotted pair, whose two components are s-expressions in their
+ * turn.
  */
 
 typedef struct sexpCDT *sexpADT;
@@ -99,9 +97,8 @@ string AtomToString(sexpADT atom);
  * Usage: sx = NumberToSexp(n);
  *        n = SexpToNumber(sx);
  * -------------------------------------
- * NumberToSexp creates a new s-expression of type NumberType with
- * the value n; SexpToNumber returns the value of a numeric
- * s-expression.
+ * NumberToSexp makes the number n into an s-expression (its type
+ * is NumberType) and SexpToNumber gets the number back from it.
  */
 
 sexpADT NumberToSexp(int n);

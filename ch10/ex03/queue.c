@@ -3,13 +3,19 @@
  * -------------
  * Chapter 10, exercise 3.
  *
- * Ring-buffer implementation of the queue.h interface in which
- * the concrete structure records the index of the head element
- * and the number of elements, instead of the head and tail
- * indices used in the book.  An empty queue (count == 0) and a
- * full one (count == MaxQueueSize) can now be told apart, so
- * every slot of the array is usable and the array needs no
- * extra element.  The tail index is computed when needed.
+ * Fixed-size circular-array implementation of the queue.h
+ * interface in which the concrete structure records where the
+ * first element is and how many elements there are, instead of
+ * a head index and a tail index.  An empty queue (count == 0)
+ * and a full one (count == MaxQueueSize) can now be told
+ * apart, so every slot of the array is usable and the array
+ * needs no extra element.  The position after the last element
+ * is computed when it is needed.
+ *
+ * The code was written for this repository.  Positions are
+ * reduced to the range of the array by the function Wrap,
+ * which needs no division because the values it receives never
+ * exceed twice the size of the array.
  */
 
 #include <stdio.h>
@@ -28,16 +34,20 @@
 /*
  * Type: queueCDT
  * --------------
- * elements -- the ring buffer
- * head     -- index of the first element
- * count    -- number of elements in the queue
+ * ring   -- the circular array
+ * first  -- position of the element at the head of the queue
+ * count  -- number of elements in the queue
  */
 
 struct queueCDT {
-    queueElementT elements[MaxQueueSize];
-    int head;
+    queueElementT ring[MaxQueueSize];
+    int first;
     int count;
 };
+
+/* Private function prototypes */
+
+static int Wrap(int position);
 
 /* Exported entries */
 
@@ -46,8 +56,8 @@ queueADT NewQueue(void)
     queueADT queue;
 
     queue = New(queueADT);
-    queue->head = 0;
     queue->count = 0;
+    queue->first = 0;
     return (queue);
 }
 
@@ -59,29 +69,30 @@ void FreeQueue(queueADT queue)
 /*
  * Implementation notes: Enqueue
  * -----------------------------
- * The slot after the last element is count positions beyond
- * the head, wrapping around the end of the array.
+ * The free slot after the last element lies count positions
+ * beyond the first one, going around the end of the array.
  */
 
 void Enqueue(queueADT queue, queueElementT element)
 {
-    int tail;
-
-    if (QueueIsFull(queue)) Error("Enqueue: queue is full");
-    tail = (queue->head + queue->count) % MaxQueueSize;
-    queue->elements[tail] = element;
+    if (queue->count == MaxQueueSize) {
+        Error("Enqueue called on a full queue");
+    }
+    queue->ring[Wrap(queue->first + queue->count)] = element;
     queue->count++;
 }
 
 queueElementT Dequeue(queueADT queue)
 {
-    queueElementT result;
+    int position;
 
-    if (QueueIsEmpty(queue)) Error("Dequeue: queue is empty");
-    result = queue->elements[queue->head];
-    queue->head = (queue->head + 1) % MaxQueueSize;
+    if (queue->count == 0) {
+        Error("Dequeue called on an empty queue");
+    }
+    position = queue->first;
+    queue->first = Wrap(position + 1);
     queue->count--;
-    return (result);
+    return (queue->ring[position]);
 }
 
 bool QueueIsEmpty(queueADT queue)
@@ -104,5 +115,23 @@ queueElementT GetQueueElement(queueADT queue, int index)
     if (index < 0 || index >= queue->count) {
         Error("GetQueueElement: index out of range");
     }
-    return (queue->elements[(queue->head + index) % MaxQueueSize]);
+    return (queue->ring[Wrap(queue->first + index)]);
+}
+
+/* Private functions */
+
+/*
+ * Function: Wrap
+ * Usage: position = Wrap(position);
+ * ---------------------------------
+ * Brings a position that may have run past the end of the
+ * array back to the beginning.  The argument must be between 0
+ * and 2 * MaxQueueSize - 1, which is always the case for the
+ * sum of a valid position and a number of elements.
+ */
+
+static int Wrap(int position)
+{
+    return ((position < MaxQueueSize) ? position
+                                      : position - MaxQueueSize);
 }

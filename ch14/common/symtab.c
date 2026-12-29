@@ -1,145 +1,160 @@
 /*
  * File: symtab.c
  * --------------
- * This file implements the symtab.h interface with a hash table
- * whose buckets are linked lists.
+ * Symbol table behind the symtab.h interface, written for this
+ * repository.  The entries are kept in an array sorted by key,
+ * which is searched by bisection and grows when it is full.
  */
 
 #include <stdio.h>
+#include <string.h>
 #include "genlib.h"
 #include "strlib.h"
 #include "symtab.h"
 
 /*
- * Constants
- * ---------
- * NBuckets   -- Number of buckets in the hash table
- * Multiplier -- Multiplier used by the hash function
+ * Constant: FirstCapacity
+ * -----------------------
+ * The number of entries for which a new table has room.  The room
+ * doubles every time it runs out.
  */
 
-#define NBuckets 101
-#define Multiplier 31
+#define FirstCapacity 16
 
 /*
- * Type: cellT
- * -----------
- * One key/value pair in the chain of a bucket.
+ * Types: entryT, symtabCDT
+ * ------------------------
+ * An entry is a key (a private copy of the client's string) and
+ * its value.  The table has room for capacity entries, of which
+ * the first count are in use, in increasing order of key.
  */
 
-typedef struct cellT {
+typedef struct {
     string key;
     void *value;
-    struct cellT *link;
-} cellT;
+} entryT;
 
 struct symtabCDT {
-    cellT *buckets[NBuckets];
+    entryT *entries;
+    int count;
+    int capacity;
 };
 
 /* Private function prototypes */
 
-static int Hash(string s);
-static cellT *FindCell(cellT *cp, string key);
+static bool Locate(symtabADT table, string key, int *position);
+static void OpenGap(symtabADT table, int position);
 
 /* Exported entries */
 
 symtabADT NewSymbolTable(void)
 {
     symtabADT table;
-    int i;
 
     table = New(symtabADT);
-    for (i = 0; i < NBuckets; i++) {
-        table->buckets[i] = NULL;
-    }
+    table->count = 0;
+    table->capacity = FirstCapacity;
+    table->entries = NewArray(FirstCapacity, entryT);
     return (table);
 }
 
 void FreeSymbolTable(symtabADT table)
 {
-    cellT *cp, *next;
-    int i;
-
-    for (i = 0; i < NBuckets; i++) {
-        for (cp = table->buckets[i]; cp != NULL; cp = next) {
-            next = cp->link;
-            FreeBlock(cp->key);
-            FreeBlock(cp);
-        }
+    while (table->count > 0) {
+        FreeBlock(table->entries[--table->count].key);
     }
+    FreeBlock(table->entries);
     FreeBlock(table);
 }
 
 void Enter(symtabADT table, string key, void *value)
 {
-    cellT *cp;
-    int bucket;
+    int position;
 
-    bucket = Hash(key);
-    cp = FindCell(table->buckets[bucket], key);
-    if (cp == NULL) {
-        cp = New(cellT *);
-        cp->key = CopyString(key);
-        cp->link = table->buckets[bucket];
-        table->buckets[bucket] = cp;
+    if (!Locate(table, key, &position)) {
+        OpenGap(table, position);
+        table->entries[position].key = CopyString(key);
     }
-    cp->value = value;
+    table->entries[position].value = value;
 }
 
 void *Lookup(symtabADT table, string key)
 {
-    cellT *cp;
+    int position;
 
-    cp = FindCell(table->buckets[Hash(key)], key);
-    if (cp == NULL) return (UNDEFINED);
-    return (cp->value);
+    if (!Locate(table, key, &position)) return (UNDEFINED);
+    return (table->entries[position].value);
 }
 
 void MapSymbolTable(symtabFnT fn, symtabADT table, void *clientData)
 {
-    cellT *cp;
     int i;
 
-    for (i = 0; i < NBuckets; i++) {
-        for (cp = table->buckets[i]; cp != NULL; cp = cp->link) {
-            fn(cp->key, cp->value, clientData);
-        }
+    for (i = 0; i < table->count; i++) {
+        fn(table->entries[i].key, table->entries[i].value, clientData);
     }
 }
 
 /* Private functions */
 
 /*
- * Function: Hash
- * Usage: bucket = Hash(s);
- * ------------------------
- * This function maps the string s to a bucket number.
+ * Function: Locate
+ * Usage: if (Locate(table, key, &position)) . . .
+ * -----------------------------------------------
+ * This function searches the table for key by bisection.  If the
+ * key is there, the function stores its index in position and
+ * returns TRUE.  If not, it returns FALSE and position is the
+ * index at which the key has to be inserted to keep the order.
  */
 
-static int Hash(string s)
+static bool Locate(symtabADT table, string key, int *position)
 {
-    unsigned long hashcode;
-    int i;
+    int low, high, middle, order;
 
-    hashcode = 0;
-    for (i = 0; s[i] != '\0'; i++) {
-        hashcode = hashcode * Multiplier + (unsigned char) s[i];
+    low = 0;
+    high = table->count;
+    while (low < high) {
+        middle = low + (high - low) / 2;
+        order = strcmp(key, table->entries[middle].key);
+        if (order == 0) {
+            *position = middle;
+            return (TRUE);
+        }
+        if (order < 0) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
     }
-    return ((int) (hashcode % NBuckets));
+    *position = low;
+    return (FALSE);
 }
 
 /*
- * Function: FindCell
- * Usage: cp = FindCell(cp, key);
- * ------------------------------
- * This function looks for key in the chain that starts at cp and
- * returns its cell, or NULL if the key is not there.
+ * Function: OpenGap
+ * Usage: OpenGap(table, position);
+ * --------------------------------
+ * This function makes room for one more entry at the given index
+ * by moving the entries from there on up by one place.  If the
+ * array is full, they are moved to an array twice as large.
  */
 
-static cellT *FindCell(cellT *cp, string key)
+static void OpenGap(symtabADT table, int position)
 {
-    while (cp != NULL && !StringEqual(cp->key, key)) {
-        cp = cp->link;
+    entryT *larger;
+    int i;
+
+    if (table->count == table->capacity) {
+        larger = NewArray(2 * table->capacity, entryT);
+        for (i = 0; i < table->count; i++) {
+            larger[i] = table->entries[i];
+        }
+        FreeBlock(table->entries);
+        table->entries = larger;
+        table->capacity *= 2;
     }
-    return (cp);
+    for (i = table->count; i > position; i--) {
+        table->entries[i] = table->entries[i - 1];
+    }
+    table->count++;
 }

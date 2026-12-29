@@ -96,7 +96,7 @@ static void PrintIntSet(setADT set)
     int element, count;
 
     if (GetSetClass(set) != IntSet) {
-        Error("PrintIntSet: Set is not an integer set");
+        Error("PrintIntSet: The elements of this set are not integers");
     }
     printf("{");
     count = 0;

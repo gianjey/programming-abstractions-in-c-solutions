@@ -25,30 +25,64 @@
 #include "parser.h"
 #include "scanadt.h"
 
+#define Prompt "=> "
+#define QuitCommand "quit"
+
+/* Private function prototypes */
+
+static string NextLine(void);
+static void Answer(scannerADT scanner, string line);
+
 /* Main program */
 
 int main(void)
 {
     scannerADT scanner;
-    expressionADT exp;
     string line;
-    bigintADT value;
 
-    InitVariableTable();
     scanner = NewScanner();
     SetScannerSpaceOption(scanner, IgnoreSpaces);
-    while (TRUE) {
-        printf("=> ");
-        line = GetLine();
-        if (line == NULL || StringEqual(line, "quit")) break;
+    InitVariableTable();
+    while ((line = NextLine()) != NULL) {
         try {
-            SetScannerString(scanner, line);
-            exp = ParseExp(scanner);
-            value = EvalExp(exp);
-            printf("%s\n", BigIntToString(value));
+            Answer(scanner, line);
           except(ErrorException)
             printf("Error: %s\n", (string) GetExceptionValue());
         } endtry
     }
     return (0);
+}
+
+/*
+ * Function: NextLine
+ * Usage: line = NextLine();
+ * -------------------------
+ * This function shows the prompt and returns the line typed by
+ * the user, or NULL when the session is over: at the end of the
+ * input or when the line is the quit command.
+ */
+
+static string NextLine(void)
+{
+    string line;
+
+    printf(Prompt);
+    line = GetLine();
+    if (line != NULL && StringEqual(line, QuitCommand)) line = NULL;
+    return (line);
+}
+
+/*
+ * Function: Answer
+ * Usage: Answer(scanner, line);
+ * -----------------------------
+ * This function does the work for one line: it parses the line as
+ * an expression, evaluates it and displays the value.  An error in
+ * the expression leaves the function through Error.
+ */
+
+static void Answer(scannerADT scanner, string line)
+{
+    SetScannerString(scanner, line);
+    printf("%s\n", BigIntToString(EvalExp(ParseExp(scanner))));
 }

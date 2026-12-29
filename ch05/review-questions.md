@@ -12,7 +12,7 @@
 
 6. **`"WXYZ"`.** 4! = 24.
 
-7. **Two functions.** The recursion needs an extra piece of state that the caller should not have to supply: the index `k` marking how many leading characters are already fixed. `ListPermutations` is the wrapper with the natural one-argument interface; it sets up that state (and works on a copy of the string so that the caller's string is not modified) and calls `RecursivePermute(str, 0)`, which does the actual recursion.
+7. **Two functions.** The recursion needs an extra piece of state that the caller should not have to supply: the index `k` marking how many leading characters are already fixed. `ListPermutations` is the wrapper with the natural one-argument interface; it sets up that state by calling `RecursivePermute(str, 0)`, which does the actual recursion.
 
 8. **Origin.** At the lower left corner of the graphics window.
 

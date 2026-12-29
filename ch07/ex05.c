@@ -6,7 +6,7 @@
  * recursive process uses only O(N) additional storage.  The
  * function SortIntegerArray is a wrapper that allocates a single
  * temporary array of size N and passes it to the recursive
- * function MergeSort, which performs no allocation of its own.
+ * function SortRange, which performs no allocation of its own.
  * The same temporary array serves every level of the recursion,
  * because a merge step is complete before the next one begins.
  *
@@ -26,8 +26,9 @@
 /* Function prototypes */
 
 void SortIntegerArray(int array[], int n);
-static void MergeSort(int array[], int temp[], int low, int high);
-static void Merge(int array[], int temp[], int low, int mid, int high);
+static void SortRange(int array[], int scratch[], int start, int end);
+static void MergeRuns(int array[], int scratch[],
+                      int start, int middle, int end);
 static void DisplayArray(int array[], int n);
 static void RunRandomTests(void);
 
@@ -53,72 +54,77 @@ int main(void)
  * Usage: SortIntegerArray(array, n);
  * ----------------------------------
  * This function sorts the first n elements of array into
- * increasing order using the merge sort algorithm.  It allocates
- * the one temporary array used by the entire recursive process,
- * calls MergeSort to do the work, and then frees the temporary
- * storage.
+ * increasing order using the merge sort algorithm.  It obtains
+ * the only block of working storage the whole process needs, as
+ * large as the array itself, hands it to SortRange together with
+ * the bounds of the complete array, and releases it at the end.
  */
 
 void SortIntegerArray(int array[], int n)
 {
-    int *temp;
+    int *scratch;
 
-    if (n <= 1) return;
-    temp = NewArray(n, int);
-    MergeSort(array, temp, 0, n - 1);
-    FreeBlock(temp);
+    if (n < 2) return;
+    scratch = NewArray(n, int);
+    SortRange(array, scratch, 0, n);
+    FreeBlock(scratch);
 }
 
 /*
- * Function: MergeSort
- * Usage: MergeSort(array, temp, low, high);
- * -----------------------------------------
- * This function sorts the elements of array between the index
- * positions low and high, inclusive.  It sorts each half of that
- * range recursively and then merges the two halves, using the
- * corresponding positions of temp as working storage.
+ * Function: SortRange
+ * Usage: SortRange(array, scratch, start, end);
+ * ---------------------------------------------
+ * This function sorts the elements of array from index start up
+ * to, but not including, index end.  A range of fewer than two
+ * elements is in order already.  A longer one is cut in the
+ * middle; each part is sorted by a recursive call and the two
+ * sorted runs are then combined by MergeRuns.  The scratch array
+ * is only passed along: nothing is allocated here.
  */
 
-static void MergeSort(int array[], int temp[], int low, int high)
+static void SortRange(int array[], int scratch[], int start, int end)
 {
-    int mid;
+    int middle;
 
-    if (low >= high) return;
-    mid = (low + high) / 2;
-    MergeSort(array, temp, low, mid);
-    MergeSort(array, temp, mid + 1, high);
-    Merge(array, temp, low, mid, high);
+    if (end - start < 2) return;
+    middle = start + (end - start) / 2;
+    SortRange(array, scratch, start, middle);
+    SortRange(array, scratch, middle, end);
+    MergeRuns(array, scratch, start, middle, end);
 }
 
 /*
- * Function: Merge
- * Usage: Merge(array, temp, low, mid, high);
- * ------------------------------------------
- * This function merges the two sorted ranges array[low..mid] and
- * array[mid+1..high] into a single sorted range array[low..high].
- * The merged sequence is built in temp[low..high] and then copied
- * back.  Taking the element from the left range when the two
- * candidates are equal keeps the sort stable.
+ * Function: MergeRuns
+ * Usage: MergeRuns(array, scratch, start, middle, end);
+ * -----------------------------------------------------
+ * This function combines two adjacent sorted runs of array, the
+ * first from start up to middle and the second from middle up to
+ * end (upper bounds excluded), into one sorted run that occupies
+ * the same positions.  Both runs are first saved in the matching
+ * positions of scratch.  Each position of the result is then
+ * filled with the front element of one of the saved runs: the
+ * first run supplies it when the second is used up, or when its
+ * front element is not larger than that of the second run, so
+ * that equal values keep their original order.
  */
 
-static void Merge(int array[], int temp[], int low, int mid, int high)
+static void MergeRuns(int array[], int scratch[],
+                      int start, int middle, int end)
 {
-    int p, p1, p2;
+    int k, left, right;
 
-    p = low;
-    p1 = low;
-    p2 = mid + 1;
-    while (p1 <= mid && p2 <= high) {
-        if (array[p1] <= array[p2]) {
-            temp[p++] = array[p1++];
-        } else {
-            temp[p++] = array[p2++];
-        }
+    for (k = start; k < end; k++) {
+        scratch[k] = array[k];
     }
-    while (p1 <= mid) temp[p++] = array[p1++];
-    while (p2 <= high) temp[p++] = array[p2++];
-    for (p = low; p <= high; p++) {
-        array[p] = temp[p];
+    left = start;
+    right = middle;
+    for (k = start; k < end; k++) {
+        if (right == end
+              || (left < middle && scratch[left] <= scratch[right])) {
+            array[k] = scratch[left++];
+        } else {
+            array[k] = scratch[right++];
+        }
     }
 }
 

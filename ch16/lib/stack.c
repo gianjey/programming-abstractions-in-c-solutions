@@ -1,19 +1,31 @@
 /*
  * File: stack.c
  * -------------
- * Implementation of the stack.h interface with a dynamic array that
- * doubles when it fills up.
+ * Implementation of the stack.h interface, written for this
+ * repository.  The stack is a singly linked chain of frames that
+ * starts with the most recently pushed element, so Push and Pop work
+ * at the front of the chain in constant time and the stack is never
+ * full.  The number of elements is kept in the header.
  */
 
 #include <stdio.h>
 #include "genlib.h"
 #include "stack.h"
 
-#define InitialStackSize 16
+/*
+ * Type: frameT
+ * ------------
+ * One element together with a pointer to the frame under it.
+ */
+
+typedef struct frameT {
+    stackElementT item;
+    struct frameT *under;
+} frameT;
 
 struct stackCDT {
-    stackElementT *elements;
-    int count, size;
+    frameT *top;
+    int height;
 };
 
 stackADT NewStack(void)
@@ -21,42 +33,47 @@ stackADT NewStack(void)
     stackADT stack;
 
     stack = New(stackADT);
-    stack->size = InitialStackSize;
-    stack->elements = NewArray(stack->size, stackElementT);
-    stack->count = 0;
+    stack->top = NULL;
+    stack->height = 0;
     return (stack);
 }
 
 void FreeStack(stackADT stack)
 {
-    FreeBlock(stack->elements);
+    while (stack->height > 0) {
+        (void) Pop(stack);
+    }
     FreeBlock(stack);
 }
 
 void Push(stackADT stack, stackElementT element)
 {
-    stackElementT *array;
-    int i;
+    frameT *frame;
 
-    if (stack->count == stack->size) {
-        stack->size *= 2;
-        array = NewArray(stack->size, stackElementT);
-        for (i = 0; i < stack->count; i++) array[i] = stack->elements[i];
-        FreeBlock(stack->elements);
-        stack->elements = array;
-    }
-    stack->elements[stack->count++] = element;
+    frame = New(frameT *);
+    frame->item = element;
+    frame->under = stack->top;
+    stack->top = frame;
+    stack->height++;
 }
 
 stackElementT Pop(stackADT stack)
 {
-    if (StackIsEmpty(stack)) Error("Pop of an empty stack");
-    return (stack->elements[--stack->count]);
+    frameT *frame;
+    stackElementT item;
+
+    frame = stack->top;
+    if (frame == NULL) Error("Pop: the stack has no elements");
+    item = frame->item;
+    stack->top = frame->under;
+    stack->height--;
+    FreeBlock(frame);
+    return (item);
 }
 
 bool StackIsEmpty(stackADT stack)
 {
-    return (stack->count == 0);
+    return (stack->height == 0);
 }
 
 bool StackIsFull(stackADT stack)
@@ -66,13 +83,26 @@ bool StackIsFull(stackADT stack)
 
 int StackDepth(stackADT stack)
 {
-    return (stack->count);
+    return (stack->height);
 }
+
+/*
+ * Implementation notes: GetStackElement
+ * -------------------------------------
+ * Index 0 is the top of the stack, so the function steps down the
+ * chain index times.
+ */
 
 stackElementT GetStackElement(stackADT stack, int index)
 {
-    if (index < 0 || index >= stack->count) {
-        Error("Non-existent stack element");
+    frameT *frame;
+
+    if (index < 0 || index >= stack->height) {
+        Error("GetStackElement: index %d is outside the stack", index);
     }
-    return (stack->elements[stack->count - index - 1]);
+    frame = stack->top;
+    while (index-- > 0) {
+        frame = frame->under;
+    }
+    return (frame->item);
 }

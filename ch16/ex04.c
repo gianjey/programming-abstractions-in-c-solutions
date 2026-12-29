@@ -90,18 +90,20 @@ static void DepthFirstSearch(nodeADT start)
  * Function: RecursiveDepthFirstSearch
  * Usage: RecursiveDepthFirstSearch(start);
  * ----------------------------------------
- * The recursive formulation of depth-first search, included only so
- * that its output can be compared with that of DepthFirstSearch.
+ * A recursive depth-first search, included only so that its output
+ * can be compared with that of DepthFirstSearch.  The function must
+ * be called on a node that has not been visited: it visits that
+ * node and then explores, in turn, each neighbor that is still
+ * unvisited when its turn comes.
  */
 
 static void RecursiveDepthFirstSearch(nodeADT start)
 {
-    nodeADT node;
+    nodeADT neighbor;
 
-    if (HasBeenVisited(start)) return;
     Visit(start);
-    foreach (node in ConnectedNodes(start)) {
-        RecursiveDepthFirstSearch(node);
+    foreach (neighbor in ConnectedNodes(start)) {
+        if (!HasBeenVisited(neighbor)) RecursiveDepthFirstSearch(neighbor);
     }
 }
 

@@ -2,10 +2,11 @@
  * File: iterator.c
  * ----------------
  * Implementation of the iterator.h, itertype.h and foreach.h
- * interfaces.  The elements of an iterator are kept in a dynamic
- * array of bytes, each element occupying elementSize bytes.  When a
- * comparison function is supplied, AddToIteratorList keeps the array
- * sorted by inserting each element at its proper position.
+ * interfaces, written for this repository.  The elements of an
+ * iterator are kept in a dynamic array of bytes, each element
+ * occupying elementSize bytes.  When a comparison function is
+ * supplied, AddToIteratorList keeps the array sorted by inserting
+ * each element at its proper position.
  */
 
 #include <stdio.h>
@@ -44,12 +45,12 @@ struct iteratorCDT {
 
 iteratorADT NewIterator(void *collection)
 {
-    iteratorHeaderT *hp = collection;
+    iteratorHeaderT *header = collection;
 
-    if (hp == NULL || hp->password != IteratorPassword) {
-        Error("Iteration is not defined for this type");
+    if (header == NULL || header->password != IteratorPassword) {
+        Error("NewIterator: the argument is not a collection type");
     }
-    return (hp->newFn(collection));
+    return (header->newFn(collection));
 }
 
 bool StepIterator(iteratorADT iterator, void *ep)
@@ -76,10 +77,10 @@ bool StepForEach(iteratorADT iterator, void *ep)
 
 void EnableIteration(void *collection, newIteratorFnT newFn)
 {
-    iteratorHeaderT *hp = collection;
+    iteratorHeaderT *header = collection;
 
-    hp->password = IteratorPassword;
-    hp->newFn = newFn;
+    header->newFn = newFn;
+    header->password = IteratorPassword;
 }
 
 iteratorADT NewIteratorList(int size, cmpFnT cmpFn)

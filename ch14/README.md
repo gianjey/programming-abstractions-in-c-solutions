@@ -2,18 +2,18 @@
 
 Answers to the review questions are in [review-questions.md](review-questions.md).
 
-The chapter builds an interpreter for arithmetic expressions out of five modules. Most exercises extend or reuse them, so this folder has its own version of those modules in `common/`, written for this repository with the interfaces described in the book:
+The chapter builds an interpreter for arithmetic expressions out of five modules. Most exercises extend or reuse them, so this folder has its own version of those modules in `common/`. They keep the interfaces described in the book (the names the exercises refer to); the implementations behind the interfaces were written for this repository and work differently from the book's:
 
 | Module | Role |
 |---|---|
-| `common/scanadt.h/.c` | token scanner (interface of chapter 8, plus `RestOfScannerString`, used by exercise 16) |
-| `common/symtab.h/.c` | symbol table (interface of chapter 11) |
-| `common/exp.h/.c` | expression trees (`expressionADT`) |
-| `common/parser.h/.c` | recursive-descent parser with precedence (`ParseExp`, `ReadE`, `ReadT`, `Precedence`) |
-| `common/eval.h/.c` | evaluator (`EvalExp`) and variable table |
+| `common/scanadt.h/.c` | token scanner (interface of chapter 8, plus `RestOfScannerString`, used by exercise 16); it walks along the string with a pointer |
+| `common/symtab.h/.c` | symbol table (interface of chapter 11), kept as a sorted array searched by bisection |
+| `common/exp.h/.c` | expression trees (`expressionADT`); a node is a plain record with one field per piece of data |
+| `common/parser.h/.c` | parser (`ParseExp`, `ReadE`, `ReadT`, `Precedence`): the operators are in a table and `ReadE` keeps the operators it cannot apply yet on an explicit stack |
+| `common/eval.h/.c` | evaluator (`EvalExp`) and variable table; each arithmetic operator has its function in a table |
 | `common/interp.c` | the read-eval-print loop of the chapter (program `interp`) |
 
-Two deliberate differences from the book's listings: the parser makes `=` group from right to left, so `a = b = 3` works, and the main programs catch errors and continue instead of stopping. An exercise that changes a module has its own version of that file in its folder and takes the rest from `common/`.
+Two differences in behaviour from the book's interpreter: the parser makes `=` group from right to left, so `a = b = 3` works, and the main programs catch errors and continue instead of stopping. Adding an operator (exercises 1 and 9) means adding a line to the operator table of the parser and a line to the table of the evaluator. An exercise that changes a module has its own version of that file in its folder and takes the rest from `common/`.
 
 ## Programming exercises
 

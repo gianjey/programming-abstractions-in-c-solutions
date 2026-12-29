@@ -1,150 +1,157 @@
 /*
  * File: sexp.c
  * ------------
- * Exercise 14.11: this file implements the sexp.h interface.
+ * Exercise 14.11: s-expressions behind the sexp.h interface.
+ *
+ * As the exercise asks, an s-expression is a pointer to a record
+ * made of a type code and a union, with one member of the union
+ * for each type that has data.  NIL has no record at all, because
+ * it is the NULL pointer.
+ *
+ * Atoms must be unique, so the package remembers every atom it has
+ * created.  The atoms themselves form a binary search tree ordered
+ * by name: the two links of the tree are part of the data of an
+ * atom, and StringToAtom walks down the tree before it creates
+ * anything.
  */
 
 #include <stdio.h>
+#include <string.h>
 #include "genlib.h"
 #include "strlib.h"
 #include "sexp.h"
 
-/*
- * Constants
- * ---------
- * NBuckets   -- Number of buckets in the table of atoms
- * Multiplier -- Multiplier used by the hash function
- */
-
-#define NBuckets 211
-#define Multiplier 31
-
-/*
- * Type: sexpCDT
- * -------------
- * An s-expression is a tagged union, like the expression nodes of
- * the chapter: the type field tells which member of value is in
- * use.  NIL has no record at all, because it is the NULL pointer.
- * The link field is used only by atoms: it chains the atoms that
- * fall in the same bucket of the atom table.
- */
-
 struct sexpCDT {
-    sexpTypeT type;
+    sexpTypeT tag;
     union {
-        int numberRep;
-        struct {
+        int number;                 /* NumberType */
+        struct {                    /* AtomType */
             string name;
-            sexpADT link;
-        } atomRep;
-        struct {
-            sexpADT car;
-            sexpADT cdr;
-        } dtprRep;
-    } value;
+            sexpADT before;         /* atoms with a smaller name */
+            sexpADT after;          /* atoms with a larger name */
+        } atom;
+        struct {                    /* DtprType */
+            sexpADT first;
+            sexpADT rest;
+        } pair;
+    } as;
 };
 
 /*
- * Private variable: atomTable
- * ---------------------------
- * Hash table of all the atoms created so far.  StringToAtom looks
- * here first, which is what makes atoms unique.  Being static, the
- * buckets start out as NULL.
+ * Private variable: allAtoms
+ * --------------------------
+ * The root of the tree of all the atoms created so far.
  */
 
-static sexpADT atomTable[NBuckets];
+static sexpADT allAtoms = NIL;
 
 /* Private function prototypes */
 
-static int Hash(string s);
+static sexpADT NewRecord(sexpTypeT tag);
+static sexpADT Expect(sexpADT sx, sexpTypeT tag, string complaint);
 
 /* Exported entries */
 
 sexpTypeT SexpType(sexpADT sx)
 {
-    if (sx == NIL) return (NilType);
-    return (sx->type);
+    return ((sx == NIL) ? NilType : sx->tag);
 }
 
 sexpADT Car(sexpADT sx)
 {
-    if (SexpType(sx) != DtprType) Error("Car: dotted pair required");
-    return (sx->value.dtprRep.car);
+    return (Expect(sx, DtprType, "Car: dotted pair required")->as.pair.first);
 }
 
 sexpADT Cdr(sexpADT sx)
 {
-    if (SexpType(sx) != DtprType) Error("Cdr: dotted pair required");
-    return (sx->value.dtprRep.cdr);
+    return (Expect(sx, DtprType, "Cdr: dotted pair required")->as.pair.rest);
 }
 
 sexpADT Cons(sexpADT car, sexpADT cdr)
 {
     sexpADT sx;
 
-    sx = New(sexpADT);
-    sx->type = DtprType;
-    sx->value.dtprRep.car = car;
-    sx->value.dtprRep.cdr = cdr;
+    sx = NewRecord(DtprType);
+    sx->as.pair.first = car;
+    sx->as.pair.rest = cdr;
     return (sx);
 }
 
+/*
+ * Implementation notes: StringToAtom
+ * ----------------------------------
+ * The variable place always points to the link of the tree that
+ * would lead to the atom called name.  The loop follows the links
+ * until it finds the atom or an empty link; in the second case the
+ * atom does not exist yet, and the new one is hung on that link.
+ */
+
 sexpADT StringToAtom(string name)
 {
-    sexpADT sx;
-    int bucket;
+    sexpADT *place, atom;
+    int order;
 
-    bucket = Hash(name);
-    for (sx = atomTable[bucket]; sx != NULL; sx = sx->value.atomRep.link) {
-        if (StringEqual(sx->value.atomRep.name, name)) return (sx);
+    place = &allAtoms;
+    while ((atom = *place) != NIL) {
+        order = strcmp(name, atom->as.atom.name);
+        if (order == 0) return (atom);
+        place = (order < 0) ? &atom->as.atom.before : &atom->as.atom.after;
     }
-    sx = New(sexpADT);
-    sx->type = AtomType;
-    sx->value.atomRep.name = CopyString(name);
-    sx->value.atomRep.link = atomTable[bucket];
-    atomTable[bucket] = sx;
-    return (sx);
+    atom = NewRecord(AtomType);
+    atom->as.atom.name = CopyString(name);
+    atom->as.atom.before = atom->as.atom.after = NIL;
+    *place = atom;
+    return (atom);
 }
 
 string AtomToString(sexpADT atom)
 {
-    if (SexpType(atom) != AtomType) Error("AtomToString: atom required");
-    return (atom->value.atomRep.name);
+    return (Expect(atom, AtomType, "AtomToString: atom required")->as.atom.name);
 }
 
 sexpADT NumberToSexp(int n)
 {
     sexpADT sx;
 
-    sx = New(sexpADT);
-    sx->type = NumberType;
-    sx->value.numberRep = n;
+    sx = NewRecord(NumberType);
+    sx->as.number = n;
     return (sx);
 }
 
 int SexpToNumber(sexpADT sx)
 {
-    if (SexpType(sx) != NumberType) Error("SexpToNumber: number required");
-    return (sx->value.numberRep);
+    return (Expect(sx, NumberType, "SexpToNumber: number required")->as.number);
 }
 
 /* Private functions */
 
 /*
- * Function: Hash
- * Usage: bucket = Hash(s);
- * ------------------------
- * This function maps the string s to a bucket of the atom table.
+ * Function: NewRecord
+ * Usage: sx = NewRecord(tag);
+ * ---------------------------
+ * This function allocates the record of an s-expression of the
+ * given type.  The caller fills in the data.
  */
 
-static int Hash(string s)
+static sexpADT NewRecord(sexpTypeT tag)
 {
-    unsigned long hashcode;
-    int i;
+    sexpADT sx;
 
-    hashcode = 0;
-    for (i = 0; s[i] != '\0'; i++) {
-        hashcode = hashcode * Multiplier + (unsigned char) s[i];
-    }
-    return ((int) (hashcode % NBuckets));
+    sx = New(sexpADT);
+    sx->tag = tag;
+    return (sx);
+}
+
+/*
+ * Function: Expect
+ * Usage: sx = Expect(sx, tag, complaint);
+ * ---------------------------------------
+ * This function returns sx itself if it has the given type and
+ * otherwise calls Error with the message complaint.
+ */
+
+static sexpADT Expect(sexpADT sx, sexpTypeT tag, string complaint)
+{
+    if (SexpType(sx) != tag) Error(complaint);
+    return (sx);
 }

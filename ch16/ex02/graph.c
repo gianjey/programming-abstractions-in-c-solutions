@@ -85,7 +85,7 @@ nodeADT NewNode(graphADT graph)
 void Connect(nodeADT n1, nodeADT n2)
 {
     if (n1->graph != n2->graph) {
-        Error("Connect: Nodes are in different graphs");
+        Error("Connect: the two nodes belong to different graphs");
     }
     if (IsConnected(n1, n2)) return;
     if (n1->nArcs == n1->capacity) {
@@ -100,7 +100,7 @@ bool IsConnected(nodeADT n1, nodeADT n2)
     int i;
 
     if (n1->graph != n2->graph) {
-        Error("IsConnected: Nodes are in different graphs");
+        Error("IsConnected: the two nodes belong to different graphs");
     }
     for (i = 0; i < n1->nArcs; i++) {
         if (n1->arcs[i] == n2) return (TRUE);

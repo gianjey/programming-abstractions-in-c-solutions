@@ -15,8 +15,10 @@
  * a tree has the property if and only if an inorder walk meets
  * the keys in strictly increasing order.
  *
- * A tree that breaks the rule cannot be produced by InsertNode,
- * so the test program assembles its trees node by node.
+ * A tree that breaks the rule cannot be produced by inserting
+ * keys in the ordinary way, as the InsertNode function of the
+ * chapter does, so the test program assembles its trees node by
+ * node.
  */
 
 #include <stdio.h>

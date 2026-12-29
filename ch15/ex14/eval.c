@@ -2,10 +2,10 @@
  * File: eval.c
  * ------------
  * Chapter 15, exercise 14.
- * This file implements the eval.h interface.  It has the same
- * organization as the evaluator of Chapter 14 of the book, but
- * it computes values of type valueT, which are integers or sets
- * of integers:
+ * This file implements the eval.h interface: the evaluator of
+ * the interpreter of Chapter 14 of the book, rewritten for this
+ * repository so that it computes values of type valueT, which
+ * are integers or sets of integers:
  *
  * - a set expression is evaluated by evaluating its elements,
  *   which must all be integers, and collecting them in a set;
@@ -14,6 +14,11 @@
  *   they keep their arithmetic meaning (and so does /);
  * - an operator applied to an integer and a set is an error;
  * - a variable can hold a value of either type.
+ *
+ * What an operator does is not written into the code that
+ * walks the expression tree: it is looked up in a table that
+ * gives, for each operator, the function to apply to two
+ * integers and the function to apply to two sets.
  *
  * The variables are kept in a symbol table (the symtab.h of
  * exercise 8) and the sets are those of set.h.
@@ -28,22 +33,54 @@
 #include "symtab.h"
 
 /*
- * Private variable: variableTable
- * -------------------------------
- * This table associates the name of each variable with a
- * pointer to a valueT.
+ * Type: operationT
+ * ----------------
+ * This record gives the meaning of an operator: the function
+ * that combines two integers and the function that combines two
+ * sets.  The second is NULL if the operator cannot be applied
+ * to sets.  The functions of set.h have exactly the type
+ * required and appear in the table as they are.
  */
 
-static symtabADT variableTable;
+typedef struct {
+    char symbol;
+    int (*onIntegers)(int left, int right);
+    setADT (*onSets)(setADT left, setADT right);
+} operationT;
 
 /* Private function prototypes */
 
-static valueT EvalSet(expressionADT exp);
-static valueT EvalCompound(expressionADT exp);
-static valueT EvalIntegerOp(char op, int lhs, int rhs);
-static valueT EvalSetOp(char op, setADT lhs, setADT rhs);
-static valueT NewIntegerValue(int n);
-static valueT NewSetValue(setADT set);
+static valueT EvalOperation(expressionADT exp);
+static valueT EvalAssignment(expressionADT target, expressionADT source);
+static valueT EvalSetExp(expressionADT exp);
+static const operationT *MeaningOf(char op);
+static int Sum(int left, int right);
+static int Difference(int left, int right);
+static int Product(int left, int right);
+static int Quotient(int left, int right);
+static valueT IntegerResult(int n);
+static valueT SetResult(setADT set);
+
+/*
+ * Private data: operations, variables
+ * -----------------------------------
+ * The array operations is the table of the operators that are
+ * evaluated in the ordinary way (assignment is not one of
+ * them).  The symbol table variables associates the name of
+ * each variable that has been assigned with a pointer to its
+ * current value.
+ */
+
+static const operationT operations[] = {
+    { '+', Sum,        Union },
+    { '-', Difference, SetDifference },
+    { '*', Product,    Intersection },
+    { '/', Quotient,   NULL }
+};
+
+#define NOperations ((int) (sizeof operations / sizeof operations[0]))
+
+static symtabADT variables;
 
 /* Exported entries */
 
@@ -51,50 +88,110 @@ valueT EvalExp(expressionADT exp)
 {
     switch (ExpType(exp)) {
       case ConstantType:
-        return (NewIntegerValue(ExpInteger(exp)));
+        return (IntegerResult(ExpInteger(exp)));
       case IdentifierType:
         return (GetIdentifierValue(ExpIdentifier(exp)));
-      case CompoundType:
-        return (EvalCompound(exp));
       case SetType:
-        return (EvalSet(exp));
+        return (EvalSetExp(exp));
+      case CompoundType:
+        break;
     }
-    Error("EvalExp: Illegal expression type");
-    return (NewIntegerValue(0));
+    if (ExpOperator(exp) == '=') {
+        return (EvalAssignment(ExpLHS(exp), ExpRHS(exp)));
+    }
+    return (EvalOperation(exp));
 }
 
 void InitVariableTable(void)
 {
-    variableTable = NewSymbolTable();
+    variables = NewSymbolTable();
 }
 
 valueT GetIdentifierValue(string name)
 {
-    valueT *vp;
+    valueT *stored;
 
-    vp = Lookup(variableTable, name);
-    if (vp == UNDEFINED) Error("%s is undefined", name);
-    return (*vp);
+    stored = Lookup(variables, name);
+    if (stored == UNDEFINED) Error("The variable %s has no value", name);
+    return (*stored);
 }
 
 void SetIdentifierValue(string name, valueT value)
 {
-    valueT *vp;
+    valueT *stored;
 
-    vp = Lookup(variableTable, name);
-    if (vp == UNDEFINED) {
-        vp = New(valueT *);
-        Enter(variableTable, name, vp);
+    stored = Lookup(variables, name);
+    if (stored == UNDEFINED) {
+        stored = New(valueT *);
+        Enter(variables, name, stored);
     }
-    *vp = value;
+    *stored = value;
 }
 
 /* Private functions */
 
 /*
- * Function: EvalSet
- * Usage: value = EvalSet(exp);
- * ----------------------------
+ * Function: EvalOperation
+ * Usage: value = EvalOperation(exp);
+ * ----------------------------------
+ * This function evaluates an expression whose operator is not
+ * the assignment.  The two operands are evaluated, the left one
+ * first, and must turn out to have the same type, which selects
+ * the column of the table of operations.
+ */
+
+static valueT EvalOperation(expressionADT exp)
+{
+    const operationT *meaning;
+    valueT left, right;
+    char op;
+
+    op = ExpOperator(exp);
+    left = EvalExp(ExpLHS(exp));
+    right = EvalExp(ExpRHS(exp));
+    if (left.type != right.type) {
+        Error("The operands of %c must be two integers or two sets", op);
+    }
+    meaning = MeaningOf(op);
+    if (left.type == IntegerValue) {
+        return (IntegerResult(meaning->onIntegers(left.value.intRep,
+                                                   right.value.intRep)));
+    }
+    if (meaning->onSets == NULL) {
+        Error("The operator %c is not defined for sets", op);
+    }
+    return (SetResult(meaning->onSets(left.value.setRep,
+                                      right.value.setRep)));
+}
+
+/*
+ * Function: EvalAssignment
+ * Usage: value = EvalAssignment(target, source);
+ * ----------------------------------------------
+ * This function evaluates target = source.  The target is not
+ * evaluated: it must be the name of a variable, which receives
+ * the value of the source.  That value is also the value of the
+ * whole expression.  The sets produced by the evaluator are
+ * never modified afterwards, so the variable and the result can
+ * share the same set.
+ */
+
+static valueT EvalAssignment(expressionADT target, expressionADT source)
+{
+    valueT value;
+
+    if (ExpType(target) != IdentifierType) {
+        Error("The left side of = must be a variable");
+    }
+    value = EvalExp(source);
+    SetIdentifierValue(ExpIdentifier(target), value);
+    return (value);
+}
+
+/*
+ * Function: EvalSetExp
+ * Usage: value = EvalSetExp(exp);
+ * -------------------------------
  * This function evaluates a set expression.  Each element may
  * be any expression whose value is an integer.  Duplicates are
  * discarded by the set package.  If an element is not an
@@ -102,15 +199,14 @@ void SetIdentifierValue(string name, valueT value)
  * reported.
  */
 
-static valueT EvalSet(expressionADT exp)
+static valueT EvalSetExp(expressionADT exp)
 {
     setADT set;
     valueT element;
-    int i, n;
+    int i;
 
     set = NewIntSet();
-    n = ExpNElements(exp);
-    for (i = 0; i < n; i++) {
+    for (i = 0; i < ExpNElements(exp); i++) {
         element = EvalExp(ExpElement(exp, i));
         if (element.type != IntegerValue) {
             FreeSet(set);
@@ -118,91 +214,67 @@ static valueT EvalSet(expressionADT exp)
         }
         AddIntElement(set, element.value.intRep);
     }
-    return (NewSetValue(set));
+    return (SetResult(set));
 }
 
 /*
- * Function: EvalCompound
- * Usage: value = EvalCompound(exp);
- * ---------------------------------
- * This function evaluates an expression with an operator.  The
- * assignment operator is a special case because its left
- * operand is not evaluated: it must be the name of a variable,
- * which receives the value of the right operand.  For the other
- * operators both operands are evaluated and the operation is
- * chosen according to their types.
+ * Function: MeaningOf
+ * Usage: meaning = MeaningOf(op);
+ * -------------------------------
+ * This function returns the entry of the table of operations
+ * for the operator op.  The parser produces no other operators,
+ * so the error at the end can only be caused by an expression
+ * tree built in some other way.
  */
 
-static valueT EvalCompound(expressionADT exp)
+static const operationT *MeaningOf(char op)
 {
-    char op;
-    valueT lhs, rhs;
+    int i;
 
-    op = ExpOperator(exp);
-    if (op == '=') {
-        if (ExpType(ExpLHS(exp)) != IdentifierType) {
-            Error("The left side of = must be a variable");
-        }
-        rhs = EvalExp(ExpRHS(exp));
-        SetIdentifierValue(ExpIdentifier(ExpLHS(exp)), rhs);
-        return (rhs);
+    for (i = 0; i < NOperations; i++) {
+        if (operations[i].symbol == op) return (&operations[i]);
     }
-    lhs = EvalExp(ExpLHS(exp));
-    rhs = EvalExp(ExpRHS(exp));
-    if (lhs.type != rhs.type) {
-        Error("The operands of %c must be two integers or two sets", op);
-    }
-    if (lhs.type == IntegerValue) {
-        return (EvalIntegerOp(op, lhs.value.intRep, rhs.value.intRep));
-    }
-    return (EvalSetOp(op, lhs.value.setRep, rhs.value.setRep));
+    Error("The evaluator has no operator %c", op);
+    return (NULL);
 }
 
 /*
- * Functions: EvalIntegerOp, EvalSetOp
- * Usage: value = EvalIntegerOp(op, lhs, rhs);
- *        value = EvalSetOp(op, lhs, rhs);
+ * Functions: Sum, Difference, Product, Quotient
+ * ---------------------------------------------
+ * These functions are the meanings of +, -, * and / for two
+ * integers.
+ */
+
+static int Sum(int left, int right)
+{
+    return (left + right);
+}
+
+static int Difference(int left, int right)
+{
+    return (left - right);
+}
+
+static int Product(int left, int right)
+{
+    return (left * right);
+}
+
+static int Quotient(int left, int right)
+{
+    if (right == 0) Error("Division by zero");
+    return (left / right);
+}
+
+/*
+ * Functions: IntegerResult, SetResult
+ * Usage: value = IntegerResult(n);
+ *        value = SetResult(set);
  * -----------------------------------
- * These functions apply an operator to two integers and to two
- * sets.  The set operations return a new set and leave their
- * operands alone, so the sets stored in variables never change.
- */
-
-static valueT EvalIntegerOp(char op, int lhs, int rhs)
-{
-    switch (op) {
-      case '+': return (NewIntegerValue(lhs + rhs));
-      case '-': return (NewIntegerValue(lhs - rhs));
-      case '*': return (NewIntegerValue(lhs * rhs));
-      case '/':
-        if (rhs == 0) Error("Division by zero");
-        return (NewIntegerValue(lhs / rhs));
-    }
-    Error("Illegal operator");
-    return (NewIntegerValue(0));
-}
-
-static valueT EvalSetOp(char op, setADT lhs, setADT rhs)
-{
-    switch (op) {
-      case '+': return (NewSetValue(Union(lhs, rhs)));
-      case '*': return (NewSetValue(Intersection(lhs, rhs)));
-      case '-': return (NewSetValue(SetDifference(lhs, rhs)));
-      case '/': Error("The operator / is not defined for sets");
-    }
-    Error("Illegal operator");
-    return (NewIntegerValue(0));
-}
-
-/*
- * Functions: NewIntegerValue, NewSetValue
- * Usage: value = NewIntegerValue(n);
- *        value = NewSetValue(set);
- * ---------------------------------------
  * These functions wrap an integer and a set in a valueT.
  */
 
-static valueT NewIntegerValue(int n)
+static valueT IntegerResult(int n)
 {
     valueT value;
 
@@ -211,7 +283,7 @@ static valueT NewIntegerValue(int n)
     return (value);
 }
 
-static valueT NewSetValue(setADT set)
+static valueT SetResult(setADT set)
 {
     valueT value;
 

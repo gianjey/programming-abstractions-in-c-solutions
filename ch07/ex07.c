@@ -5,9 +5,13 @@
  * This program implements the Quicksort algorithm with a
  * Partition function that uses as its pivot the median of the
  * first, middle, and last elements of the array instead of the
- * first element.  The structure of SortIntegerArray and Partition
- * follows the Quicksort implementation in the chapter; only the
- * choice of the pivot is different.
+ * first element.  The code is written for this repository: the
+ * recursion works on index ranges of the one array, and Partition
+ * moves elements into a free slot instead of exchanging pairs.
+ * What it shares with the Quicksort of the chapter is the
+ * algorithm and the result of the partitioning step (the pivot in
+ * its final position, smaller values before it, the others after
+ * it).
  *
  * The main program checks the function against random arrays and
  * then counts the comparisons with the pivot made on arrays that
@@ -34,8 +38,11 @@ static long nComparisons;   /* Comparisons made with the pivot */
 /* Function prototypes */
 
 void SortIntegerArray(int array[], int n);
-static int Partition(int array[], int n);
-static void SwapIntegerElements(int array[], int p1, int p2);
+static void SortRange(int array[], int first, int last);
+static int Partition(int array[], int first, int last);
+static void MoveMedianToFront(int array[], int first, int last);
+static void Exchange(int *a, int *b);
+static bool IsBelowPivot(int value, int pivot);
 static bool IsSorted(int array[], int n);
 static void RunRandomTests(void);
 static void ReportComparisons(string title, int array[], int n);
@@ -66,87 +73,152 @@ int main(void)
  * Usage: SortIntegerArray(array, n);
  * ----------------------------------
  * This function sorts the first n elements of array into
- * increasing order using the Quicksort algorithm.  It partitions
- * the array around a pivot, which ends up at the index returned
- * by Partition, and then sorts the elements on each side of that
- * boundary recursively.
+ * increasing order using the Quicksort algorithm.  The work is
+ * done by SortRange, which is given the positions of the first
+ * and last elements.
  */
 
 void SortIntegerArray(int array[], int n)
 {
-    int boundary;
+    SortRange(array, 0, n - 1);
+}
 
-    if (n < 2) return;
-    boundary = Partition(array, n);
-    SortIntegerArray(array, boundary);
-    SortIntegerArray(array + boundary + 1, n - boundary - 1);
+/*
+ * Function: SortRange
+ * Usage: SortRange(array, first, last);
+ * -------------------------------------
+ * This function sorts the elements of array in positions first
+ * to last, inclusive.  A range with fewer than two elements needs
+ * no work.  Otherwise Partition puts one element, the pivot, in
+ * its final position with the smaller values before it and the
+ * rest after it, and the two sides are sorted recursively.
+ */
+
+static void SortRange(int array[], int first, int last)
+{
+    int pivotIndex;
+
+    if (first >= last) return;
+    pivotIndex = Partition(array, first, last);
+    SortRange(array, first, pivotIndex - 1);
+    SortRange(array, pivotIndex + 1, last);
 }
 
 /*
  * Function: Partition
- * Usage: boundary = Partition(array, n);
- * --------------------------------------
- * This function rearranges the elements of array around a pivot
- * and returns the index at which the pivot ends up.  Every element
- * to the left of that index is smaller than the pivot, and every
- * element to its right is at least as large.
+ * Usage: pivotIndex = Partition(array, first, last);
+ * --------------------------------------------------
+ * This function rearranges the elements of array in positions
+ * first to last around a pivot and returns the index at which
+ * the pivot ends up.  Every element of the range before that
+ * index is smaller than the pivot, and every element after it is
+ * at least as large.
  *
- * The pivot is the median of the first, middle, and last elements.
- * The function begins by putting those three elements in order
- * with respect to each other, which leaves their median in the
- * middle position, and then exchanges the median with the element
- * in position 0.  From there on the process is the usual one: two
- * indices move toward each other from the two ends of the
- * remaining elements, and whenever each has stopped at an element
- * that belongs on the other side, the two elements are exchanged.
+ * The pivot is the median of the first, middle, and last elements
+ * of the range; MoveMedianToFront brings it to position first.
  *
- * Ordering the three elements, rather than just locating the
- * median, costs nothing extra and matters for arrays in reverse
- * order: it keeps the two parts produced by the partitioning step
- * from having an arrangement for which the median of three is
- * again a poor pivot.
+ * The elements are moved without exchanges.  Taking the pivot
+ * out leaves a free slot at the left end.  The function looks
+ * leftward from the right end for a value smaller than the pivot
+ * and moves it into the slot, which frees the position it came
+ * from; then it looks rightward from the left end for a value
+ * that is not smaller than the pivot and moves that one into the
+ * new slot.  The two searches alternate, each resuming where it
+ * stopped, until every element has been examined once.  The slot
+ * that is free at that point has only smaller values before it
+ * and only values at least as large after it, so it is where the
+ * pivot belongs.
+ *
+ * Each comparison of an element with the pivot goes through
+ * IsBelowPivot, which counts it.
  */
 
-static int Partition(int array[], int n)
+static int Partition(int array[], int first, int last)
 {
-    int lh, rh, mid, pivot;
+    int pivot, slot, up, down;
 
-    mid = n / 2;
-    if (array[mid] < array[0]) SwapIntegerElements(array, 0, mid);
-    if (array[n - 1] < array[0]) SwapIntegerElements(array, 0, n - 1);
-    if (array[n - 1] < array[mid]) SwapIntegerElements(array, mid, n - 1);
-    SwapIntegerElements(array, 0, mid);
-    pivot = array[0];
-    lh = 1;
-    rh = n - 1;
+    MoveMedianToFront(array, first, last);
+    pivot = array[first];
+    slot = first;
+    up = first + 1;
+    down = last;
     while (TRUE) {
-        while (lh < rh && (nComparisons++, array[rh] >= pivot)) rh--;
-        while (lh < rh && (nComparisons++, array[lh] < pivot)) lh++;
-        if (lh == rh) break;
-        SwapIntegerElements(array, lh, rh);
+        while (down >= up && !IsBelowPivot(array[down], pivot)) down--;
+        if (down < up) break;
+        array[slot] = array[down];
+        slot = down--;
+        while (up <= down && IsBelowPivot(array[up], pivot)) up++;
+        if (up > down) break;
+        array[slot] = array[up];
+        slot = up++;
     }
-    nComparisons++;
-    if (array[lh] >= pivot) return (0);
-    array[0] = array[lh];
-    array[lh] = pivot;
-    return (lh);
+    array[slot] = pivot;
+    return (slot);
 }
 
 /*
- * Function: SwapIntegerElements
- * Usage: SwapIntegerElements(array, p1, p2);
- * ------------------------------------------
- * This function exchanges the elements of array at index
- * positions p1 and p2.
+ * Function: MoveMedianToFront
+ * Usage: MoveMedianToFront(array, first, last);
+ * ---------------------------------------------
+ * This function looks at the elements in positions first and
+ * last and at the one halfway between them, and leaves the median
+ * of the three values in position first.  It begins by putting
+ * the three elements in order with respect to each other, which
+ * leaves their median in the middle position, and then exchanges
+ * the middle element with the first one.
+ *
+ * Ordering the three elements, rather than just locating the
+ * median, costs nothing extra and leaves the smallest and the
+ * largest of them on the correct sides of the pivot before the
+ * partitioning starts.
  */
 
-static void SwapIntegerElements(int array[], int p1, int p2)
+static void MoveMedianToFront(int array[], int first, int last)
 {
-    int tmp;
+    int middle;
 
-    tmp = array[p1];
-    array[p1] = array[p2];
-    array[p2] = tmp;
+    middle = first + (last - first + 1) / 2;
+    if (array[middle] < array[first]) {
+        Exchange(&array[first], &array[middle]);
+    }
+    if (array[last] < array[first]) {
+        Exchange(&array[first], &array[last]);
+    }
+    if (array[last] < array[middle]) {
+        Exchange(&array[middle], &array[last]);
+    }
+    Exchange(&array[first], &array[middle]);
+}
+
+/*
+ * Function: Exchange
+ * Usage: Exchange(&x, &y);
+ * ------------------------
+ * This function exchanges the values of the two integers to
+ * which its arguments point.
+ */
+
+static void Exchange(int *a, int *b)
+{
+    int held;
+
+    held = *a;
+    *a = *b;
+    *b = held;
+}
+
+/*
+ * Function: IsBelowPivot
+ * Usage: if (IsBelowPivot(value, pivot)) . . .
+ * --------------------------------------------
+ * This function returns TRUE if value is smaller than pivot and
+ * adds one to the count of comparisons made by the program.
+ */
+
+static bool IsBelowPivot(int value, int pivot)
+{
+    nComparisons++;
+    return (value < pivot);
 }
 
 /*

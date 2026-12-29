@@ -41,11 +41,11 @@ typedef enum { North, East, South, West } directionT;
  * corner, '-' a horizontal wall, '|' a vertical wall, a space an
  * open passage and 'S' the start square, for example
  *
- *       +-+-+-+-+-+
- *       |     |
- *       + +-+ + +-+
- *       |S  |     |
- *       +-+-+-+-+-+
+ *       +-+-+-+-+
+ *       |   |   |
+ *       + +-+ + +
+ *       |S    |
+ *       +-+-+-+-+
  *
  * The lines of the file alternate between wall lines and square
  * lines, and every square takes two characters.  Trailing spaces

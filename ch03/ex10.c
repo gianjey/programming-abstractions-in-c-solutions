@@ -8,7 +8,7 @@
  * place of each one, and then displays the completed story.
  * Because every answer must be collected before any text is
  * shown, the completed story is first written to a temporary
- * file, which is then copied to the screen and deleted.
+ * file, which is then displayed on the screen and deleted.
  */
 
 #include <stdio.h>
@@ -20,16 +20,18 @@
  * ---------
  * TempFileName   -- Name of the temporary file
  * MaxPlaceholder -- Maximum length of a placeholder name
+ * BlockSize      -- Number of characters displayed at a time
  */
 
 #define TempFileName "madlibs.tmp"
 #define MaxPlaceholder 200
+#define BlockSize 512
 
 /* Private function prototypes */
 
 static void FillInStory(FILE *infile, FILE *outfile);
 static void ReadPlaceholder(FILE *infile, char buffer[], int bufSize);
-static void CopyFile(FILE *infile, FILE *outfile);
+static void ShowFile(FILE *infile);
 
 /* Main program */
 
@@ -51,7 +53,7 @@ int main(void)
     tempfile = fopen(TempFileName, "r");
     if (tempfile == NULL) Error("Can't reopen the temporary file");
     printf("\n");
-    CopyFile(tempfile, stdout);
+    ShowFile(tempfile);
     fclose(tempfile);
     remove(TempFileName);
     return 0;
@@ -110,17 +112,20 @@ static void ReadPlaceholder(FILE *infile, char buffer[], int bufSize)
 }
 
 /*
- * Function: CopyFile
- * Usage: CopyFile(infile, outfile);
- * ---------------------------------
- * Copies the rest of infile to outfile, character by character.
+ * Function: ShowFile
+ * Usage: ShowFile(infile);
+ * ------------------------
+ * Displays on the screen everything that is left in infile.  The
+ * text is moved in blocks of BlockSize characters.
  */
 
-static void CopyFile(FILE *infile, FILE *outfile)
+static void ShowFile(FILE *infile)
 {
-    int ch;
+    char block[BlockSize];
+    size_t nRead;
 
-    while ((ch = getc(infile)) != EOF) {
-        putc(ch, outfile);
-    }
+    do {
+        nRead = fread(block, sizeof(char), BlockSize, infile);
+        fwrite(block, sizeof(char), nRead, stdout);
+    } while (nRead == BlockSize);
 }

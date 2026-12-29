@@ -49,7 +49,8 @@ typedef struct {
 /* Private function prototypes */
 
 void qsort(void *array, int n, int elementSize, cmpFnT cmpFn);
-static int Partition(char *base, int n, int elementSize, cmpFnT cmpFn);
+static void SplitInThree(char *base, int n, int elementSize, cmpFnT cmpFn,
+                         int *pBelow, int *pAbove);
 static void SwapElements(char *p1, char *p2, int elementSize);
 static int IntCmpFn(const void *p1, const void *p2);
 static int DoubleCmpFn(const void *p1, const void *p2);
@@ -114,66 +115,81 @@ int main(void)
  * -------------------------------------------
  * Sorts the n elements of array, each of which occupies elementSize
  * bytes, into the ascending order defined by cmpFn.  The function
- * uses the Quicksort algorithm: it partitions the array around a
- * pivot element and then sorts the two parts.  To keep the depth
- * of the recursion logarithmic even in the worst case, only the
- * smaller part is sorted by a recursive call; the larger one is
- * handled by the next cycle of the loop.
+ * uses the Quicksort algorithm: it chooses a pivot element, divides
+ * the array into the elements that are less than the pivot, those
+ * equal to it and those greater than it, and then sorts the first
+ * and the last group (the middle one is already in its final
+ * place, which keeps the function fast on arrays with many equal
+ * elements).  To keep the depth of the recursion logarithmic even
+ * in the worst case, only the smaller of the two groups is sorted
+ * by a recursive call; the larger one is handled by the next cycle
+ * of the loop.
  */
 
 void qsort(void *array, int n, int elementSize, cmpFnT cmpFn)
 {
     char *base;
-    int boundary;
+    int below, above;
 
     base = array;
-    while (n >= 2) {
-        boundary = Partition(base, n, elementSize, cmpFn);
-        if (boundary < n - boundary - 1) {
-            qsort(base, boundary, elementSize, cmpFn);
-            base += (boundary + 1) * elementSize;
-            n -= boundary + 1;
+    while (n > 1) {
+        SplitInThree(base, n, elementSize, cmpFn, &below, &above);
+        if (below < n - above) {
+            qsort(base, below, elementSize, cmpFn);
+            base += above * elementSize;
+            n -= above;
         } else {
-            qsort(base + (boundary + 1) * elementSize, n - boundary - 1,
-                  elementSize, cmpFn);
-            n = boundary;
+            qsort(base + above * elementSize, n - above, elementSize, cmpFn);
+            n = below;
         }
     }
 }
 
 /*
- * Function: Partition
- * Usage: boundary = Partition(base, n, elementSize, cmpFn);
- * ---------------------------------------------------------
- * Rearranges the n elements that start at base around a pivot and
- * returns the index at which the pivot ends up: the elements before
- * it are less than or equal to the pivot, those after it greater
- * than or equal to it.  The pivot is the middle element (a good
- * choice for arrays that are already in order), which is first
- * moved to position 0.  Two indices then move toward each other
- * from the two ends, exchanging the elements that are on the wrong
- * side.
+ * Function: SplitInThree
+ * Usage: SplitInThree(base, n, elementSize, cmpFn, &below, &above);
+ * -----------------------------------------------------------------
+ * Rearranges the n elements that start at base (n must be at least
+ * 1) around a pivot, which is the middle element, a good choice
+ * for arrays that are already in order.  On return the elements
+ * with index less than below are less than the pivot, those from
+ * below to above - 1 are equal to it and those from above on are
+ * greater.
+ *
+ * The function makes a single pass with the index next.  At every
+ * moment the elements before index below are known to be less than
+ * the pivot, those from below to next - 1 equal to it, and those
+ * from above on greater; the ones from next to above - 1 have not
+ * been examined yet.  The element at index below is therefore
+ * always equal to the pivot and serves as the term of comparison.
  */
 
-static int Partition(char *base, int n, int elementSize, cmpFnT cmpFn)
+static void SplitInThree(char *base, int n, int elementSize, cmpFnT cmpFn,
+                         int *pBelow, int *pAbove)
 {
-    char *pivot;
-    int lh, rh;
+    int below, next, above, sign;
 
     SwapElements(base, base + (n / 2) * elementSize, elementSize);
-    pivot = base;
-    lh = 1;
-    rh = n - 1;
-    repeat {
-        while (lh < rh && cmpFn(base + rh * elementSize, pivot) >= 0) rh--;
-        while (lh < rh && cmpFn(base + lh * elementSize, pivot) < 0) lh++;
-        if (lh == rh) break;
-        SwapElements(base + lh * elementSize, base + rh * elementSize,
-                     elementSize);
+    below = 0;
+    next = 1;
+    above = n;
+    while (next < above) {
+        sign = cmpFn(base + next * elementSize, base + below * elementSize);
+        if (sign < 0) {
+            SwapElements(base + below * elementSize,
+                         base + next * elementSize, elementSize);
+            below++;
+            next++;
+        } else if (sign > 0) {
+            above--;
+            SwapElements(base + next * elementSize,
+                         base + above * elementSize, elementSize);
+        } else {
+            next++;
+        }
     }
-    if (cmpFn(base + lh * elementSize, pivot) >= 0) return (0);
-    SwapElements(base, base + lh * elementSize, elementSize);
-    return (lh);
+    *pBelow = below;
+    *pAbove = above;
 }
 
 /*
@@ -201,27 +217,22 @@ static void SwapElements(char *p1, char *p2, int elementSize)
  * Functions: IntCmpFn, DoubleCmpFn, StringCmpFn, PointCmpFn
  * ---------------------------------------------------------
  * Comparison functions for arrays of int, double, string and
- * pointT (ordered by x and then by y).
+ * pointT (ordered by x and then by y).  The first two compute the
+ * result from the two relational tests, each of which is 0 or 1.
  */
 
 static int IntCmpFn(const void *p1, const void *p2)
 {
-    int v1, v2;
+    const int *a = p1, *b = p2;
 
-    v1 = *(int *) p1;
-    v2 = *(int *) p2;
-    if (v1 == v2) return (0);
-    return ((v1 < v2) ? -1 : +1);
+    return ((*a > *b) - (*a < *b));
 }
 
 static int DoubleCmpFn(const void *p1, const void *p2)
 {
-    double v1, v2;
+    const double *a = p1, *b = p2;
 
-    v1 = *(double *) p1;
-    v2 = *(double *) p2;
-    if (v1 == v2) return (0);
-    return ((v1 < v2) ? -1 : +1);
+    return ((*a > *b) - (*a < *b));
 }
 
 static int StringCmpFn(const void *p1, const void *p2)

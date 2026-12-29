@@ -2,10 +2,14 @@
  * File: symtab.c
  * --------------
  * Chapter 11, exercise 4.  Hash table implementation of the
- * symtab.h interface (buckets with chains, as in Chapter 11 of the
- * book) with the addition of DeleteSymbol.  The deletion walks down
- * the chain with a pointer to the link field that leads to the
- * current cell, so that the first cell needs no special case.
+ * symtab.h interface: an array of buckets, each a singly linked
+ * chain of the entries whose keys have the same hash code (the
+ * strategy and the hash arithmetic of Chapter 11 of the book; the
+ * code was written for this repository), with the addition of
+ * DeleteSymbol.  The search function of the package returns the
+ * address of the pointer that leads to the entry it finds, so the
+ * deletion only has to redirect that pointer; the first entry of a
+ * chain needs no special case.
  */
 
 #include <stdio.h>
@@ -16,64 +20,68 @@
 /*
  * Constants
  * ---------
- * NBuckets   -- Number of buckets in the hash table (a prime)
- * Multiplier -- Multiplier of the linear congruence used by Hash
+ * NBuckets       -- Number of chains in the table (a prime)
+ * HashMultiplier -- Factor applied to the running hash code before
+ *                   each character of the key is added to it
  */
 
 #define NBuckets 101
-#define Multiplier -1664117991L
+#define HashMultiplier -1664117991L
 
 /*
- * Type: cellT
- * -----------
- * One entry of a bucket chain.
+ * Type: entryT
+ * ------------
+ * One key with its value, and the entry that follows it in the
+ * same chain (NULL for the last one).
  */
 
-typedef struct cellT {
-    string key;
-    void *value;
-    struct cellT *link;
-} cellT;
+typedef struct entryT {
+    struct entryT *next;
+    string name;
+    void *datum;
+} entryT;
 
 /*
  * Type: symtabCDT
  * ---------------
- * The concrete table: an array of chain heads.
+ * chains[h] is the first entry of the chain for hash code h.  A
+ * new key always goes to the front of its chain.
  */
 
 struct symtabCDT {
-    cellT *buckets[NBuckets];
+    entryT *chains[NBuckets];
 };
 
 /* Private function prototypes */
 
-static cellT *FindCell(cellT *cp, string key);
-static int Hash(string s, int nBuckets);
+static entryT **ChainFor(symtabADT table, string key);
+static entryT **Locate(entryT **link, string key);
+static entryT *PushEntry(entryT **head, string key);
+static unsigned long StringCode(string key);
 
 /* Exported entries */
 
 symtabADT NewSymbolTable(void)
 {
     symtabADT table;
-    int i;
+    entryT **head;
 
     table = New(symtabADT);
-    for (i = 0; i < NBuckets; i++) {
-        table->buckets[i] = NULL;
+    for (head = table->chains; head < table->chains + NBuckets; head++) {
+        *head = NULL;
     }
     return (table);
 }
 
 void FreeSymbolTable(symtabADT table)
 {
-    cellT *cp, *next;
-    int i;
+    entryT **head, *ep;
 
-    for (i = 0; i < NBuckets; i++) {
-        for (cp = table->buckets[i]; cp != NULL; cp = next) {
-            next = cp->link;
-            FreeBlock(cp->key);
-            FreeBlock(cp);
+    for (head = table->chains; head < table->chains + NBuckets; head++) {
+        while ((ep = *head) != NULL) {
+            *head = ep->next;
+            FreeBlock(ep->name);
+            FreeBlock(ep);
         }
     }
     FreeBlock(table);
@@ -81,89 +89,122 @@ void FreeSymbolTable(symtabADT table)
 
 void Enter(symtabADT table, string key, void *value)
 {
-    int bucket;
-    cellT *cp;
+    entryT **head, *ep;
 
-    bucket = Hash(key, NBuckets);
-    cp = FindCell(table->buckets[bucket], key);
-    if (cp == NULL) {
-        cp = New(cellT *);
-        cp->key = CopyString(key);
-        cp->link = table->buckets[bucket];
-        table->buckets[bucket] = cp;
-    }
-    cp->value = value;
+    head = ChainFor(table, key);
+    ep = *Locate(head, key);
+    if (ep == NULL) ep = PushEntry(head, key);
+    ep->datum = value;
 }
 
 void *Lookup(symtabADT table, string key)
 {
-    cellT *cp;
+    entryT *ep;
 
-    cp = FindCell(table->buckets[Hash(key, NBuckets)], key);
-    return ((cp == NULL) ? UNDEFINED : cp->value);
+    ep = *Locate(ChainFor(table, key), key);
+    if (ep != NULL) return (ep->datum);
+    return (UNDEFINED);
 }
 
 void MapSymbolTable(symtabFnT fn, symtabADT table, void *clientData)
 {
-    cellT *cp;
-    int i;
+    entryT **head, *ep;
 
-    for (i = 0; i < NBuckets; i++) {
-        for (cp = table->buckets[i]; cp != NULL; cp = cp->link) {
-            fn(cp->key, cp->value, clientData);
+    for (head = table->chains; head < table->chains + NBuckets; head++) {
+        for (ep = *head; ep != NULL; ep = ep->next) {
+            fn(ep->name, ep->datum, clientData);
         }
     }
 }
 
 void DeleteSymbol(symtabADT table, string key)
 {
-    cellT **cpp, *cp;
+    entryT **link, *ep;
 
-    cpp = &table->buckets[Hash(key, NBuckets)];
-    while (*cpp != NULL && !StringEqual((*cpp)->key, key)) {
-        cpp = &(*cpp)->link;
-    }
-    if (*cpp == NULL) return;
-    cp = *cpp;
-    *cpp = cp->link;
-    FreeBlock(cp->key);
-    FreeBlock(cp);
+    link = Locate(ChainFor(table, key), key);
+    ep = *link;
+    if (ep == NULL) return;
+    *link = ep->next;
+    FreeBlock(ep->name);
+    FreeBlock(ep);
 }
 
 /* Private functions */
 
 /*
- * Function: FindCell
- * Usage: cp = FindCell(cp, key);
- * ------------------------------
- * Walks down the chain that starts at cp and returns the first cell
- * whose key equals key, or NULL if the chain has no such cell.
+ * Function: ChainFor
+ * Usage: head = ChainFor(table, key);
+ * -----------------------------------
+ * Returns the address of the element of table->chains that heads
+ * the chain in which key belongs.
  */
 
-static cellT *FindCell(cellT *cp, string key)
+static entryT **ChainFor(symtabADT table, string key)
 {
-    while (cp != NULL && !StringEqual(cp->key, key)) {
-        cp = cp->link;
-    }
-    return (cp);
+    return (&table->chains[StringCode(key) % NBuckets]);
 }
 
 /*
- * Function: Hash
- * Usage: bucket = Hash(key, nBuckets);
- * ------------------------------------
- * Converts a key into a bucket number between 0 and nBuckets - 1
- * by a linear congruence over the characters of the key.
+ * Function: Locate
+ * Usage: link = Locate(head, key);
+ * --------------------------------
+ * Follows a chain, starting from the pointer variable at address
+ * link, and returns the address of the pointer that leads to the
+ * first entry whose key is key.  If the chain has no such entry
+ * the result is the address of the NULL pointer that ends the
+ * chain, so that *Locate(...) is NULL exactly when the key is
+ * absent.  Returning the address of the pointer rather than the
+ * entry lets a caller unlink the entry without a second search.
  */
 
-static int Hash(string s, int nBuckets)
+static entryT **Locate(entryT **link, string key)
 {
-    unsigned long hashcode;
-    int i;
-
-    hashcode = 0;
-    for (i = 0; s[i] != '\0'; i++) {
-        hashcode = hashcode * Multiplier + s[i];
+    for (; *link != NULL; link = &(*link)->next) {
+        if (StringEqual((*link)->name, key)) break;
     }
-    return (hashcode % nBuckets);
+    return (link);
+}
+
+/*
+ * Function: PushEntry
+ * Usage: ep = PushEntry(head, key);
+ * ---------------------------------
+ * Allocates an entry holding a private copy of key, makes it the
+ * first entry of the chain headed by *head and returns it.  The
+ * value of the new entry is left for the caller to set.
+ */
+
+static entryT *PushEntry(entryT **head, string key)
+{
+    entryT *ep;
+
+    ep = New(entryT *);
+    ep->name = CopyString(key);
+    ep->next = *head;
+    *head = ep;
+    return (ep);
+}
+
+/*
+ * Function: StringCode
+ * Usage: code = StringCode(key);
+ * ------------------------------
+ * Reduces the characters of key to a single unsigned number, the
+ * hash code, by the linear congruence method: for each character,
+ * the code is multiplied by HashMultiplier and the character is
+ * added to it, letting the arithmetic overflow.  The caller turns
+ * the code into a chain number by taking the remainder of the
+ * division by the number of chains.
+ */
+
+static unsigned long StringCode(string key)
+{
+    unsigned long code;
+    char *p;
+
+    code = 0;
+    for (p = key; *p != '\0'; p++) {
+        code = code * HashMultiplier + *p;
+    }
+    return (code);
 }

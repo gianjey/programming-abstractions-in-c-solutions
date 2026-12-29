@@ -2,11 +2,10 @@
  * File: bigint.c
  * --------------
  * Chapter 12 -- support module for exercises 9 and 10.
- * This file implements the bigint.h interface with the data
- * structure described in the chapter: a linked list with one
- * decimal digit per cell, units digit first.  The code was written
- * for this repository; exercise 11 replaces it with a more compact
- * representation.
+ * This file implements the bigint.h interface.  As in the chapter,
+ * a number is a linked list with one decimal digit per cell, units
+ * digit first; the code was written for this repository.  Exercise
+ * 11 replaces it with a more compact representation.
  */
 
 #include <stdio.h>
@@ -16,161 +15,223 @@
 #include "bigint.h"
 
 /*
+ * Constant: Radix
+ * ---------------
+ * The base in which the cells count: each one holds a value from 0
+ * to Radix - 1.
+ */
+
+#define Radix 10
+
+/*
  * Type: bigIntCDT
  * ---------------
- * A bigIntADT is either NULL, which stands for 0, or a cell holding
- * a digit d and a bigIntADT n, which stands for 10 * n + d.
+ * The number 0 is the NULL pointer.  Any other number is a pointer
+ * to a cell whose value is low + Radix * (the number rest).  The
+ * cell at the far end of the chain, which holds the most
+ * significant digit, never holds 0; Cell is the only function that
+ * allocates cells and it enforces this rule.  Cells are never
+ * changed once they are part of a number, so numbers may share
+ * their high-order cells.
  */
 
 struct bigIntCDT {
-    int finalDigit;
-    bigIntADT leadingDigits;
+    int low;
+    bigIntADT rest;
 };
 
 /* Private function prototypes */
 
-static bigIntADT AddWithCarry(bigIntADT n1, bigIntADT n2, int carry);
-static bigIntADT MultiplyByDigit(bigIntADT n, int digit, int carry);
-static bigIntADT DigitCons(bigIntADT n, int digit);
-static bigIntADT LeadingDigits(bigIntADT n);
-static int FinalDigit(bigIntADT n);
+static bigIntADT Cell(int low, bigIntADT rest);
+static void CheckDigits(string str);
+static bigIntADT Sum(bigIntADT a, bigIntADT b, int carry);
+static bigIntADT Scale(bigIntADT n, int factor, int carry);
 
 /* Exported entries */
 
+/*
+ * Implementation notes: NewBigInt
+ * -------------------------------
+ * The first loop finds the weight of the leading digit of i, the
+ * largest power of Radix that is not greater than i.  The second
+ * one extracts the digits from the leading one down, so that each
+ * of them goes in front of the chain built so far.
+ */
+
 bigIntADT NewBigInt(int i)
 {
+    bigIntADT result;
+    int weight;
+
     if (i < 0) Error("NewBigInt: negative integers are not supported");
-    if (i == 0) return (NULL);
-    return (DigitCons(NewBigInt(i / 10), i % 10));
+    weight = 1;
+    while (i / weight >= Radix) weight *= Radix;
+    result = NULL;
+    while (weight > 0) {
+        result = Cell(i / weight % Radix, result);
+        weight /= Radix;
+    }
+    return (result);
 }
 
 /*
  * Implementation notes: StringToBigInt
  * ------------------------------------
- * The value of a string of digits is 10 times the value of all the
- * digits but the last, plus the last digit.  The empty string is
- * given the value 0.
+ * Reading the string from the left, every character is a digit of
+ * lower order than all those before it, so it goes in front of the
+ * chain.  Zeros at the beginning of the string leave no cell.
  */
 
 bigIntADT StringToBigInt(string str)
 {
-    int len;
-    char ch;
+    bigIntADT result;
+    int i;
 
-    len = StringLength(str);
-    if (len == 0) return (NULL);
-    ch = str[len - 1];
-    if (!isdigit((unsigned char) ch)) {
-        Error("StringToBigInt: illegal digit %c", ch);
+    CheckDigits(str);
+    result = NULL;
+    for (i = 0; str[i] != '\0'; i++) {
+        result = Cell(str[i] - '0', result);
     }
-    return (DigitCons(StringToBigInt(SubString(str, 0, len - 2)),
-                      ch - '0'));
+    return (result);
 }
+
+/*
+ * Implementation notes: BigIntToString
+ * ------------------------------------
+ * The number of cells is the number of characters.  The cells are
+ * visited from the units up, so the buffer is filled backwards.
+ */
 
 string BigIntToString(bigIntADT n)
 {
-    string last;
+    bigIntADT cp;
+    string buffer;
+    int length;
 
-    last = CharToString(FinalDigit(n) + '0');
-    if (LeadingDigits(n) == NULL) return (last);
-    return (Concat(BigIntToString(LeadingDigits(n)), last));
+    if (n == NULL) return (CopyString("0"));
+    length = 0;
+    for (cp = n; cp != NULL; cp = cp->rest) length++;
+    buffer = GetBlock(length + 1);
+    buffer[length] = '\0';
+    for (cp = n; cp != NULL; cp = cp->rest) {
+        buffer[--length] = (char) ('0' + cp->low);
+    }
+    return (buffer);
 }
 
 bigIntADT AddBigInt(bigIntADT n1, bigIntADT n2)
 {
-    return (AddWithCarry(n1, n2, 0));
+    return (Sum(n1, n2, 0));
 }
 
 /*
  * Implementation notes: MultiplyBigInt
  * ------------------------------------
- * If d is the final digit of n1 and m the number formed by its
- * leading digits, then n1 * n2 = d * n2 + 10 * (m * n2).
+ * A product with a zero factor is zero.  Otherwise n1 is its low
+ * digit plus Radix times the rest of it, so the product is n2
+ * times that digit, plus the product of n2 and the rest of n1
+ * moved up one position by a cell holding 0.
  */
 
 bigIntADT MultiplyBigInt(bigIntADT n1, bigIntADT n2)
 {
-    if (n1 == NULL) return (NULL);
-    return (AddBigInt(MultiplyByDigit(n2, FinalDigit(n1), 0),
-                      DigitCons(MultiplyBigInt(LeadingDigits(n1), n2),
-                                0)));
+    bigIntADT upper;
+
+    if (n1 == NULL || n2 == NULL) return (NULL);
+    upper = MultiplyBigInt(n1->rest, n2);
+    return (Sum(Scale(n2, n1->low, 0), Cell(0, upper), 0));
 }
 
 /* Private functions */
 
 /*
- * Function: AddWithCarry
- * Usage: n = AddWithCarry(n1, n2, carry);
- * ---------------------------------------
- * Returns n1 + n2 + carry.  The final digit of the result comes
- * from the sum of the two final digits and the carry; whatever
- * exceeds 9 is carried into the sum of the leading digits.
+ * Function: Cell
+ * Usage: n = Cell(low, rest);
+ * ---------------------------
+ * Returns the number low + Radix * rest, where low is between 0
+ * and Radix - 1.  When both parts are zero the result is the number
+ * zero itself, NULL, and no cell is allocated.
  */
 
-static bigIntADT AddWithCarry(bigIntADT n1, bigIntADT n2, int carry)
+static bigIntADT Cell(int low, bigIntADT rest)
 {
-    int sum;
+    bigIntADT cp;
 
-    if (n1 == NULL && n2 == NULL && carry == 0) return (NULL);
-    sum = FinalDigit(n1) + FinalDigit(n2) + carry;
-    return (DigitCons(AddWithCarry(LeadingDigits(n1),
-                                   LeadingDigits(n2), sum / 10),
-                      sum % 10));
+    if (rest == NULL && low == 0) return (NULL);
+    cp = New(bigIntADT);
+    cp->rest = rest;
+    cp->low = low;
+    return (cp);
 }
 
 /*
- * Function: MultiplyByDigit
- * Usage: n = MultiplyByDigit(n, digit, carry);
- * --------------------------------------------
- * Returns n * digit + carry, where digit is between 0 and 9.
+ * Function: CheckDigits
+ * Usage: CheckDigits(str);
+ * ------------------------
+ * Stops the program with an error message if str contains a
+ * character that is not a decimal digit.  When there are several,
+ * the one reported is the last one in the string.
  */
 
-static bigIntADT MultiplyByDigit(bigIntADT n, int digit, int carry)
+static void CheckDigits(string str)
 {
-    int product;
+    int i;
 
-    if (n == NULL) return (NewBigInt(carry));
-    product = FinalDigit(n) * digit + carry;
-    return (DigitCons(MultiplyByDigit(LeadingDigits(n), digit,
-                                      product / 10),
-                      product % 10));
+    for (i = StringLength(str) - 1; i >= 0; i--) {
+        if (!isdigit((unsigned char) str[i])) {
+            Error("StringToBigInt: '%c' is not a decimal digit", str[i]);
+        }
+    }
 }
 
 /*
- * Function: DigitCons
- * Usage: n = DigitCons(leadingDigits, finalDigit);
- * ------------------------------------------------
- * Returns the number 10 * leadingDigits + finalDigit.  A zero is
- * never attached to the number 0, so that no value ever has
- * leading zeros and 0 is always represented by NULL.
+ * Function: Sum
+ * Usage: n = Sum(a, b, carry);
+ * ----------------------------
+ * Returns a + b + carry, where carry is 0 or 1.  If there is no
+ * carry and one of the numbers has no more cells, the answer is
+ * what remains of the other, which is returned as it is.  In every
+ * other case the low digits that exist are added to the carry; the
+ * units of that total are the low digit of the result and its tens
+ * are the carry for the sum of the remaining cells.
  */
 
-static bigIntADT DigitCons(bigIntADT n, int digit)
+static bigIntADT Sum(bigIntADT a, bigIntADT b, int carry)
 {
-    bigIntADT cell;
+    int total;
 
-    if (n == NULL && digit == 0) return (NULL);
-    cell = New(bigIntADT);
-    cell->finalDigit = digit;
-    cell->leadingDigits = n;
-    return (cell);
+    if (carry == 0) {
+        if (a == NULL) return (b);
+        if (b == NULL) return (a);
+    }
+    total = carry;
+    if (a != NULL) {
+        total += a->low;
+        a = a->rest;
+    }
+    if (b != NULL) {
+        total += b->low;
+        b = b->rest;
+    }
+    return (Cell(total % Radix, Sum(a, b, total / Radix)));
 }
 
 /*
- * Functions: LeadingDigits, FinalDigit
- * Usage: prefix = LeadingDigits(n);
- *        last = FinalDigit(n);
- * ------------------------------------
- * These functions return n / 10 and n % 10.  They accept NULL,
- * whose leading digits and final digit are both zero.
+ * Function: Scale
+ * Usage: n = Scale(n, factor, carry);
+ * -----------------------------------
+ * Returns n * factor + carry, where factor and carry are between 0
+ * and Radix - 1.  Each cell is multiplied in turn and what exceeds
+ * one digit moves on to the next cell; past the last cell only the
+ * carry is left.  If factor is 0 every digit comes out as 0 and
+ * Cell reduces the result to NULL.
  */
 
-static bigIntADT LeadingDigits(bigIntADT n)
+static bigIntADT Scale(bigIntADT n, int factor, int carry)
 {
-    return ((n == NULL) ? NULL : n->leadingDigits);
-}
+    int total;
 
-static int FinalDigit(bigIntADT n)
-{
-    return ((n == NULL) ? 0 : n->finalDigit);
+    if (n == NULL) return (Cell(carry, NULL));
+    total = n->low * factor + carry;
+    return (Cell(total % Radix, Scale(n->rest, factor, total / Radix)));
 }

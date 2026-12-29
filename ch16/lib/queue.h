@@ -8,7 +8,7 @@
  * algorithm needs.
  *
  * Two implementations of this interface exist in this folder tree:
- * lib/queue.c (a sorted linked list, O(N) insertion) and
+ * lib/queue.c (a linked list in priority order, O(N) insertion) and
  * ex10/queue.c (a heap, O(log N) insertion and removal).
  */
 

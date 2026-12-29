@@ -5,7 +5,8 @@
  * HopCount(n1, n2), which returns the number of arcs on the shortest
  * path from n1 to n2: 0 if the two nodes are the same and -1 if no
  * path exists.  The function uses breadth-first search, which
- * reaches the nodes in order of their distance from the start.
+ * reaches the nodes in order of their distance from the start; the
+ * nodes waiting to be examined are kept in a queue.
  *
  * The test program reads a graph and then repeatedly asks for two
  * nodes and displays the hop count from the first to the second.
@@ -20,7 +21,7 @@
 #include "foreach.h"
 #include "graph.h"
 #include "graphio.h"
-#include "cmpfn.h"
+#include "queue.h"
 
 /* Private function prototypes */
 
@@ -57,46 +58,59 @@ int main(void)
  * Usage: hops = HopCount(n1, n2);
  * -------------------------------
  * Returns the number of arcs on the shortest path from n1 to n2, or
- * -1 if n2 cannot be reached from n1.  The search advances one hop
- * at a time: the set frontier contains exactly the nodes that are
- * hops arcs away from n1, and each cycle of the loop replaces it
- * with the set of unvisited nodes one arc further out.  The search
- * ends when n2 turns up in the frontier or the frontier is empty.
+ * -1 if n2 cannot be reached from n1.  The function is a
+ * breadth-first search driven by a queue of nodes waiting to be
+ * examined.  A node is marked when it enters the queue, so it enters
+ * only once, and the nodes leave the queue in order of distance
+ * from n1.  No distance is stored with the nodes: the function just
+ * counts how many nodes of the current distance are still in the
+ * queue (inLevel) and how many of the next distance have been added
+ * behind them (inNextLevel).  When the last node of a level has been
+ * examined, the nodes left in the queue are exactly those of the
+ * next level, and hops goes up by one.
  */
 
 static int HopCount(nodeADT n1, nodeADT n2)
 {
-    setADT frontier, oldFrontier;
-    nodeADT node, target;
-    int hops;
+    queueADT waiting;
+    nodeADT node, neighbor;
+    int hops, inLevel, inNextLevel;
+    bool reached;
 
     if (GetGraph(n1) != GetGraph(n2)) {
-        Error("HopCount: Nodes are in different graphs");
+        Error("HopCount: the two nodes belong to different graphs");
     }
     foreach (node in Nodes(GetGraph(n1))) {
         ClearVisitedFlag(node);
     }
-    frontier = NewPtrSet(PtrCmpFn);
-    AddPtrElement(frontier, n1);
+    waiting = NewQueue();
     SetVisitedFlag(n1);
+    Enqueue(waiting, n1);
     hops = 0;
-    while (!IsPtrElement(frontier, n2) && NElements(frontier) > 0) {
-        oldFrontier = frontier;
-        frontier = NewPtrSet(PtrCmpFn);
-        foreach (node in oldFrontier) {
-            foreach (target in ConnectedNodes(node)) {
-                if (!HasBeenVisited(target)) {
-                    SetVisitedFlag(target);
-                    AddPtrElement(frontier, target);
+    inLevel = 1;
+    inNextLevel = 0;
+    reached = FALSE;
+    while (!reached && !QueueIsEmpty(waiting)) {
+        node = Dequeue(waiting);
+        if (node == n2) {
+            reached = TRUE;
+        } else {
+            foreach (neighbor in ConnectedNodes(node)) {
+                if (!HasBeenVisited(neighbor)) {
+                    SetVisitedFlag(neighbor);
+                    Enqueue(waiting, neighbor);
+                    inNextLevel++;
                 }
             }
+            if (--inLevel == 0) {
+                hops++;
+                inLevel = inNextLevel;
+                inNextLevel = 0;
+            }
         }
-        FreeSet(oldFrontier);
-        hops++;
     }
-    if (NElements(frontier) == 0) hops = -1;
-    FreeSet(frontier);
-    return (hops);
+    FreeQueue(waiting);
+    return (reached ? hops : -1);
 }
 
 /*

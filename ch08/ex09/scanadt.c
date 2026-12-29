@@ -16,28 +16,29 @@
  * ----------------
  * Concrete representation of a scanner:
  *
- *   str          private copy of the string being scanned (NULL
+ *   text         private copy of the string being scanned (NULL
  *                until SetScannerString is called)
- *   len          length of str, kept to avoid recomputing it
- *   cp           index of the next character to be scanned
- *   savedToken   token given back with SaveToken (NULL if none)
+ *   length       number of characters in text
+ *   pos          index of the next character to be scanned
+ *   pushedBack   token given back with SaveToken (NULL if none)
  *   spaceOption  setting of the space option
  *   stringOption setting of the string option
  */
 
 struct scannerCDT {
-    string str;
-    int len;
-    int cp;
-    string savedToken;
+    string text;
+    int length;
+    int pos;
+    string pushedBack;
     spaceOptionT spaceOption;
     stringOptionT stringOption;
 };
 
 /* Private function prototypes */
 
-static void SkipSpaces(scannerADT scanner);
-static int ScanToEndOfIdentifier(scannerADT scanner);
+static void RequireString(scannerADT scanner);
+static void PrepareForToken(scannerADT scanner);
+static void AdvancePastToken(scannerADT scanner);
 static string ScanQuotedString(scannerADT scanner);
 static char ScanEscapeSequence(scannerADT scanner);
 static int HexDigitValue(char ch);
@@ -49,10 +50,10 @@ scannerADT NewScanner(void)
     scannerADT scanner;
 
     scanner = New(scannerADT);
-    scanner->str = NULL;
-    scanner->len = 0;
-    scanner->cp = 0;
-    scanner->savedToken = NULL;
+    scanner->text = NULL;
+    scanner->length = 0;
+    scanner->pos = 0;
+    scanner->pushedBack = NULL;
     scanner->spaceOption = PreserveSpaces;
     scanner->stringOption = ScanQuotesAsPunctuation;
     return (scanner);
@@ -60,69 +61,61 @@ scannerADT NewScanner(void)
 
 void FreeScanner(scannerADT scanner)
 {
-    if (scanner->str != NULL) FreeBlock(scanner->str);
+    if (scanner->text != NULL) FreeBlock(scanner->text);
     FreeBlock(scanner);
 }
 
 void SetScannerString(scannerADT scanner, string str)
 {
-    if (scanner->str != NULL) FreeBlock(scanner->str);
-    scanner->str = CopyString(str);
-    scanner->len = StringLength(str);
-    scanner->cp = 0;
-    scanner->savedToken = NULL;
+    string copy;
+
+    copy = CopyString(str);
+    if (scanner->text != NULL) FreeBlock(scanner->text);
+    scanner->text = copy;
+    scanner->length = StringLength(copy);
+    scanner->pos = 0;
+    scanner->pushedBack = NULL;
 }
 
 string ReadToken(scannerADT scanner)
 {
-    char ch;
     string token;
-    int start, finish;
+    int first;
 
-    if (scanner->str == NULL) {
-        Error("SetScannerString has not been called");
-    }
-    if (scanner->savedToken != NULL) {
-        token = scanner->savedToken;
-        scanner->savedToken = NULL;
+    RequireString(scanner);
+    token = scanner->pushedBack;
+    if (token != NULL) {
+        scanner->pushedBack = NULL;
         return (token);
     }
-    if (scanner->spaceOption == IgnoreSpaces) SkipSpaces(scanner);
-    start = finish = scanner->cp;
-    if (start >= scanner->len) return (CopyString(""));
-    ch = scanner->str[scanner->cp];
-    if (ch == '"' && scanner->stringOption == ScanQuotesAsStrings) {
+    PrepareForToken(scanner);
+    if (scanner->pos == scanner->length) return (CopyString(""));
+    if (scanner->stringOption == ScanQuotesAsStrings
+        && scanner->text[scanner->pos] == '"') {
         return (ScanQuotedString(scanner));
     }
-    if (isalnum((unsigned char) ch)) {
-        finish = ScanToEndOfIdentifier(scanner);
-    } else {
-        scanner->cp++;
-    }
-    return (SubString(scanner->str, start, finish));
+    first = scanner->pos;
+    AdvancePastToken(scanner);
+    return (SubString(scanner->text, first, scanner->pos - 1));
 }
 
 bool MoreTokensExist(scannerADT scanner)
 {
-    if (scanner->str == NULL) {
-        Error("SetScannerString has not been called");
+    RequireString(scanner);
+    if (scanner->pushedBack != NULL) {
+        return (scanner->pushedBack[0] != '\0');
     }
-    if (scanner->savedToken != NULL) {
-        return (!StringEqual(scanner->savedToken, ""));
-    }
-    if (scanner->spaceOption == IgnoreSpaces) SkipSpaces(scanner);
-    return (scanner->cp < scanner->len);
+    PrepareForToken(scanner);
+    return (scanner->pos < scanner->length);
 }
 
 void SaveToken(scannerADT scanner, string token)
 {
-    if (scanner->str == NULL) {
-        Error("SetScannerString has not been called");
+    RequireString(scanner);
+    if (scanner->pushedBack != NULL) {
+        Error("SaveToken: a token is already waiting to be read again");
     }
-    if (scanner->savedToken != NULL) {
-        Error("Token has already been saved");
-    }
-    scanner->savedToken = token;
+    scanner->pushedBack = token;
 }
 
 void SetScannerSpaceOption(scannerADT scanner, spaceOptionT option)
@@ -148,35 +141,59 @@ stringOptionT GetScannerStringOption(scannerADT scanner)
 /* Private functions */
 
 /*
- * Function: SkipSpaces
- * Usage: SkipSpaces(scanner);
- * ---------------------------
- * Advances the scanner to the next character that is not
- * whitespace.  The null character at the end of the string is not
- * whitespace, so the loop cannot run past it.
+ * Function: RequireString
+ * Usage: RequireString(scanner);
+ * ------------------------------
+ * Calls Error if the client has not yet given the scanner a string
+ * to work on.
  */
 
-static void SkipSpaces(scannerADT scanner)
+static void RequireString(scannerADT scanner)
 {
-    while (isspace((unsigned char) scanner->str[scanner->cp])) {
-        scanner->cp++;
+    if (scanner->text == NULL) {
+        Error("The scanner has no string: call SetScannerString first");
     }
 }
 
 /*
- * Function: ScanToEndOfIdentifier
- * Usage: finish = ScanToEndOfIdentifier(scanner);
- * -----------------------------------------------
- * Advances the scanner past a sequence of letters and digits and
- * returns the index of the last character of the sequence.
+ * Function: PrepareForToken
+ * Usage: PrepareForToken(scanner);
+ * --------------------------------
+ * Moves the scanner to the position at which the next token
+ * begins.  That is the current position, unless the client asked
+ * for spaces to be ignored: in that case the whitespace characters
+ * found there are skipped.
  */
 
-static int ScanToEndOfIdentifier(scannerADT scanner)
+static void PrepareForToken(scannerADT scanner)
 {
-    while (isalnum((unsigned char) scanner->str[scanner->cp])) {
-        scanner->cp++;
+    if (scanner->spaceOption != IgnoreSpaces) return;
+    while (scanner->pos < scanner->length
+           && isspace((unsigned char) scanner->text[scanner->pos])) {
+        scanner->pos++;
     }
-    return (scanner->cp - 1);
+}
+
+/*
+ * Function: AdvancePastToken
+ * Usage: AdvancePastToken(scanner);
+ * ---------------------------------
+ * Moves the scanner from the first character of a token to the
+ * character that follows the token.  A token that begins with a
+ * letter or a digit extends over all the letters and digits that
+ * follow; any other character is a token by itself.
+ */
+
+static void AdvancePastToken(scannerADT scanner)
+{
+    if (!isalnum((unsigned char) scanner->text[scanner->pos])) {
+        scanner->pos++;
+        return;
+    }
+    while (scanner->pos < scanner->length
+           && isalnum((unsigned char) scanner->text[scanner->pos])) {
+        scanner->pos++;
+    }
 }
 
 /*
@@ -199,16 +216,16 @@ static string ScanQuotedString(scannerADT scanner)
     int n;
     char ch;
 
-    buffer = NewArray(scanner->len - scanner->cp + 1, char);
+    buffer = NewArray(scanner->length - scanner->pos + 1, char);
     n = 0;
-    buffer[n++] = scanner->str[scanner->cp++];
-    while (scanner->cp < scanner->len) {
-        ch = scanner->str[scanner->cp++];
+    buffer[n++] = scanner->text[scanner->pos++];
+    while (scanner->pos < scanner->length) {
+        ch = scanner->text[scanner->pos++];
         if (ch == '"') {
             buffer[n++] = ch;
             break;
         }
-        if (ch == '\\' && scanner->cp < scanner->len) {
+        if (ch == '\\' && scanner->pos < scanner->length) {
             ch = ScanEscapeSequence(scanner);
         }
         buffer[n++] = ch;
@@ -236,7 +253,7 @@ static char ScanEscapeSequence(scannerADT scanner)
     char ch;
     int value, nDigits;
 
-    ch = scanner->str[scanner->cp++];
+    ch = scanner->text[scanner->pos++];
     switch (ch) {
       case 'a': return ('\a');
       case 'b': return ('\b');
@@ -246,20 +263,20 @@ static char ScanEscapeSequence(scannerADT scanner)
       case 't': return ('\t');
       case 'v': return ('\v');
       case 'x':
-        if (HexDigitValue(scanner->str[scanner->cp]) < 0) return (ch);
+        if (HexDigitValue(scanner->text[scanner->pos]) < 0) return (ch);
         value = 0;
-        while (HexDigitValue(scanner->str[scanner->cp]) >= 0) {
+        while (HexDigitValue(scanner->text[scanner->pos]) >= 0) {
             value = (value * 16
-                     + HexDigitValue(scanner->str[scanner->cp++])) % 256;
+                     + HexDigitValue(scanner->text[scanner->pos++])) % 256;
         }
         return ((char) value);
       default:
         if (ch < '0' || ch > '7') return (ch);
         value = ch - '0';
         nDigits = 1;
-        while (nDigits < 3 && scanner->str[scanner->cp] >= '0'
-                           && scanner->str[scanner->cp] <= '7') {
-            value = value * 8 + (scanner->str[scanner->cp++] - '0');
+        while (nDigits < 3 && scanner->text[scanner->pos] >= '0'
+                           && scanner->text[scanner->pos] <= '7') {
+            value = value * 8 + (scanner->text[scanner->pos++] - '0');
             nDigits++;
         }
         return ((char) (value % 256));

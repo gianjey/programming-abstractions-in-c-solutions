@@ -161,18 +161,19 @@ static bool SameSequence(void *collection, setADT set)
  * -------------------------------
  * Recursive depth-first traversal that displays each node it
  * visits.  The neighbors of a node are obtained by iterating over
- * the node itself.
+ * the node itself.  The starting node must not have been visited;
+ * a neighbor is explored only if no earlier part of the traversal
+ * has reached it.
  */
 
 static void DepthFirstSearch(nodeADT start)
 {
     nodeADT node;
 
-    if (HasBeenVisited(start)) return;
-    printf("  %s\n", (string) GetNodeData(start));
     SetVisitedFlag(start);
+    printf("  %s\n", (string) GetNodeData(start));
     foreach (node in start) {
-        DepthFirstSearch(node);
+        if (!HasBeenVisited(node)) DepthFirstSearch(node);
     }
 }
 

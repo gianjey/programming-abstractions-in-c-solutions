@@ -4,12 +4,18 @@
  * Chapter 13: support file for exercises 10 and 14.
  *
  * This file implements the bst.h interface without any
- * balancing.  It is not a copy of Figure 13-10 but uses the same
- * strategy: every node is a single block of memory in which the
- * client's structure comes first and is followed by the record
- * that holds the pointers to the children.  Exercises 11, 12
- * and 13 replace this file with versions that keep the tree
- * balanced.
+ * balancing.  It was written for this repository and is not the
+ * code of Figure 13-10; the one idea it shares with the book is
+ * the one the interface imposes, namely that the package keeps
+ * its own data in the same block of memory as the client's
+ * structure, after it.  Exercises 11, 12 and 13 replace this
+ * file with versions that keep the tree balanced.
+ *
+ * The two children of a node are stored in an array indexed by
+ * the side of the node (Before or After), so that code which
+ * would otherwise come in mirror-image pairs is written once.
+ * Searching, inserting and deleting are loops rather than
+ * recursive functions and share a single helper, Seek.
  */
 
 #include <stdio.h>
@@ -20,246 +26,190 @@
 #include "bstcheck.h"
 
 /*
- * Type: treeT
- * -----------
- * Inside this file a tree is a pointer to its root node, which
- * is NULL for the empty tree.  A node is a block of memory that
- * begins with the client's structure, so the same pointer is
- * what the client receives as the address of the node.
+ * Constants: Before, After
+ * ------------------------
+ * These constants name the two sides of a node and are the
+ * indices of its children: child[Before] is the root of the
+ * subtree whose keys precede the key of the node, child[After]
+ * that of the subtree whose keys follow it.  If cmp is the
+ * nonzero result of comparing a key with a node, the expression
+ * (cmp > 0) is the side on which that key belongs.
  */
 
-typedef void *treeT;
+enum { Before, After };
+
+/*
+ * Type: linksT
+ * ------------
+ * This is the part of a node that belongs to the package.  It
+ * lies in the same block as the client's structure, at the
+ * distance from the start of the block that is recorded in the
+ * linksAt field of the tree.
+ */
+
+typedef struct {
+    void *child[2];
+} linksT;
 
 /*
  * Type: bstCDT
  * ------------
- * This is the concrete record behind a bstADT.  It holds the
- * root, the functions supplied by the client and three sizes:
- * the size of the client's part of a node, the offset at which
- * the package's own data starts, and the size of a whole node.
+ * The record for a tree holds the address of the topmost node
+ * (NULL as long as the tree is empty), the two measurements
+ * needed to allocate a node and to find the links inside it,
+ * and the two functions received from the client.
  */
 
 struct bstCDT {
-    treeT root;
-    int userSize, dataOffset, totalSize;
-    cmpFnT cmpFn;
-    nodeInitFnT nodeInitFn;
+    void *top;
+    size_t linksAt;
+    size_t nodeBytes;
+    cmpFnT compare;
+    nodeInitFnT initNode;
 };
 
 /*
- * Type: bstDataT
- * --------------
- * This record follows the client's structure in every node and
- * holds what the package needs to maintain the tree, namely the
- * pointers to the two children.  The function BSTData converts
- * the address of a node into the address of this record.
+ * Type: probeT
+ * ------------
+ * The offset of a member that follows a single character in a
+ * structure is the alignment that the member requires.  This
+ * type exists only to measure that value for linksT.
  */
 
 typedef struct {
-    treeT left, right;
-} bstDataT;
-
-/*
- * Type: alignT
- * Constant: DataAlignment
- * -----------------------
- * The offset of the bstDataT record is the client's size rounded
- * up to a multiple of DataAlignment, so that the record is
- * correctly aligned whatever the client's structure contains.
- */
-
-typedef struct {
-    char ch;
-    bstDataT data;
-} alignT;
-
-#define DataAlignment ((int) offsetof(alignT, data))
+    char pad;
+    linksT links;
+} probeT;
 
 /* Private function prototypes */
 
-static bstDataT *BSTData(bstADT bst, treeT t);
-static treeT NewNode(bstADT bst, void *kp, void *clientData);
-static void RecFreeTree(bstADT bst, treeT t, nodeFnT freeNodeFn);
-static void RecMapBST(nodeFnT fn, bstADT bst, treeT t,
-                      traversalOrderT order, void *clientData);
-static void *RecInsertNode(bstADT bst, treeT *tptr, void *kp,
-                           void *clientData);
-static void *RecDeleteNode(bstADT bst, treeT *tptr, void *kp);
-static void DeleteTargetNode(bstADT bst, treeT *tptr);
+static linksT *LinksOf(bstADT bst, void *np);
+static void **Seek(bstADT bst, void *kp);
+static void Detach(bstADT bst, void **slot);
+static void Walk(bstADT bst, void *np, int turn, nodeFnT fn,
+                 void *clientData);
+static void ReleaseNode(void *np, void *clientData);
 
 /* Exported entries */
+
+/*
+ * Implementation notes: NewBST
+ * ----------------------------
+ * The links are placed at the first offset past the client's
+ * structure that is a multiple of their alignment, so that they
+ * are correctly aligned whatever the client's structure holds.
+ */
 
 bstADT NewBST(int size, cmpFnT cmpFn, nodeInitFnT nodeInitFn)
 {
     bstADT bst;
+    size_t unit, units;
 
+    unit = offsetof(probeT, links);
+    units = ((size_t) size + unit - 1) / unit;
     bst = New(bstADT);
-    bst->root = NULL;
-    bst->userSize = size;
-    bst->dataOffset = (size + DataAlignment - 1) / DataAlignment
-                        * DataAlignment;
-    bst->totalSize = bst->dataOffset + sizeof (bstDataT);
-    bst->cmpFn = cmpFn;
-    bst->nodeInitFn = nodeInitFn;
+    bst->compare = cmpFn;
+    bst->initNode = nodeInitFn;
+    bst->linksAt = units * unit;
+    bst->nodeBytes = bst->linksAt + sizeof (linksT);
+    bst->top = NULL;
     return (bst);
 }
 
+/*
+ * Implementation notes: FreeBST
+ * -----------------------------
+ * The nodes are visited so that each one comes after both of
+ * its subtrees (turn 2 of Walk) and is therefore no longer
+ * needed when it is handed to the client's function or, if the
+ * client supplied none, to ReleaseNode.
+ */
+
 void FreeBST(bstADT bst, nodeFnT freeNodeFn)
 {
-    RecFreeTree(bst, bst->root, freeNodeFn);
+    if (freeNodeFn == NULL) freeNodeFn = ReleaseNode;
+    Walk(bst, bst->top, 2, freeNodeFn, NULL);
     FreeBlock(bst);
 }
 
-/*
- * Implementation notes: FindBSTNode
- * ---------------------------------
- * The search starts at the root and moves to the left or to the
- * right child according to the result of the comparison, until
- * it finds the key or runs off the bottom of the tree.
- */
-
 void *FindBSTNode(bstADT bst, void *kp)
 {
-    treeT t;
-    int sign;
-
-    t = bst->root;
-    while (t != NULL) {
-        sign = bst->cmpFn(kp, t);
-        if (sign == 0) return (t);
-        t = (sign < 0) ? BSTData(bst, t)->left : BSTData(bst, t)->right;
-    }
-    return (NULL);
+    return (*Seek(bst, kp));
 }
 
 /*
- * Implementation notes: InsertBSTNode, RecInsertNode
- * --------------------------------------------------
- * RecInsertNode takes the address of the pointer that leads to
- * the current subtree.  When the search reaches a NULL pointer,
- * the key is not in the tree, and that pointer is the one that
- * must be changed to refer to the new node.
+ * Implementation notes: InsertBSTNode
+ * -----------------------------------
+ * If the key is absent, Seek returns the address of the NULL
+ * pointer at which the search left the tree, and that pointer
+ * is exactly the one that must refer to the new node.  The node
+ * starts without children and is then given to the client's
+ * function, which stores the key in it.
  */
 
 void *InsertBSTNode(bstADT bst, void *kp, void *clientData)
 {
-    return (RecInsertNode(bst, &bst->root, kp, clientData));
+    void **slot, *np;
+    linksT *lp;
+
+    slot = Seek(bst, kp);
+    if (*slot != NULL) return (*slot);
+    np = GetBlock(bst->nodeBytes);
+    lp = LinksOf(bst, np);
+    lp->child[Before] = lp->child[After] = NULL;
+    bst->initNode(np, kp, clientData);
+    *slot = np;
+    return (np);
 }
-
-static void *RecInsertNode(bstADT bst, treeT *tptr, void *kp,
-                           void *clientData)
-{
-    treeT t;
-    bstDataT *dp;
-    int sign;
-
-    t = *tptr;
-    if (t == NULL) {
-        t = NewNode(bst, kp, clientData);
-        *tptr = t;
-        return (t);
-    }
-    sign = bst->cmpFn(kp, t);
-    if (sign == 0) return (t);
-    dp = BSTData(bst, t);
-    if (sign < 0) {
-        return (RecInsertNode(bst, &dp->left, kp, clientData));
-    } else {
-        return (RecInsertNode(bst, &dp->right, kp, clientData));
-    }
-}
-
-/*
- * Implementation notes: DeleteBSTNode, RecDeleteNode
- * --------------------------------------------------
- * RecDeleteNode finds the node in the same way as the insertion
- * function, keeping the address of the pointer that leads to it,
- * and then calls DeleteTargetNode to unlink it.
- */
 
 void *DeleteBSTNode(bstADT bst, void *kp)
 {
-    return (RecDeleteNode(bst, &bst->root, kp));
-}
+    void **slot, *np;
 
-static void *RecDeleteNode(bstADT bst, treeT *tptr, void *kp)
-{
-    treeT t;
-    bstDataT *dp;
-    int sign;
-
-    t = *tptr;
-    if (t == NULL) return (NULL);
-    sign = bst->cmpFn(kp, t);
-    if (sign == 0) {
-        DeleteTargetNode(bst, tptr);
-        return (t);
-    }
-    dp = BSTData(bst, t);
-    if (sign < 0) {
-        return (RecDeleteNode(bst, &dp->left, kp));
-    } else {
-        return (RecDeleteNode(bst, &dp->right, kp));
-    }
+    slot = Seek(bst, kp);
+    np = *slot;
+    if (np != NULL) Detach(bst, slot);
+    return (np);
 }
 
 /*
- * Implementation notes: DeleteTargetNode
- * --------------------------------------
- * This function unlinks the node to which *tptr points.  If the
- * node has at most one child, that child (possibly NULL) takes
- * its place.  If it has two, its place is taken by the rightmost
- * node of its left subtree, which holds the key that immediately
- * precedes the deleted one; that node has no right child, so it
- * is first replaced by its own left child.
+ * Implementation notes: MapBST
+ * ----------------------------
+ * Walk makes three turns at every node: turn 0 before the
+ * subtrees, turn 1 between them and turn 2 after them.  A
+ * traversal order is simply the choice of the turn in which
+ * the client's function is called.
  */
-
-static void DeleteTargetNode(bstADT bst, treeT *tptr)
-{
-    treeT target, *rptr;
-    bstDataT *tdp, *rdp;
-
-    target = *tptr;
-    tdp = BSTData(bst, target);
-    if (tdp->left == NULL) {
-        *tptr = tdp->right;
-    } else if (tdp->right == NULL) {
-        *tptr = tdp->left;
-    } else {
-        rptr = &tdp->left;
-        rdp = BSTData(bst, *rptr);
-        while (rdp->right != NULL) {
-            rptr = &rdp->right;
-            rdp = BSTData(bst, *rptr);
-        }
-        *tptr = *rptr;
-        *rptr = rdp->left;
-        rdp->left = tdp->left;
-        rdp->right = tdp->right;
-    }
-}
 
 void MapBST(nodeFnT fn, bstADT bst, traversalOrderT order,
             void *clientData)
 {
-    RecMapBST(fn, bst, bst->root, order, clientData);
+    int turn;
+
+    switch (order) {
+      case PreOrder:  turn = 0; break;
+      case InOrder:   turn = 1; break;
+      case PostOrder: turn = 2; break;
+      default:        turn = -1; break;
+    }
+    Walk(bst, bst->top, turn, fn, clientData);
 }
 
 void *BSTRoot(bstADT bst)
 {
-    return (bst->root);
+    return (bst->top);
 }
 
 void *BSTLeftChild(bstADT bst, void *np)
 {
     if (np == NULL) Error("BSTLeftChild: NULL node");
-    return (BSTData(bst, np)->left);
+    return (LinksOf(bst, np)->child[Before]);
 }
 
 void *BSTRightChild(bstADT bst, void *np)
 {
     if (np == NULL) Error("BSTRightChild: NULL node");
-    return (BSTData(bst, np)->right);
+    return (LinksOf(bst, np)->child[After]);
 }
 
 /*
@@ -277,84 +227,116 @@ bool BSTBalanceDataIsValid(bstADT bst)
 /* Private functions */
 
 /*
- * Function: BSTData
- * Usage: dp = BSTData(bst, t);
+ * Function: LinksOf
+ * Usage: lp = LinksOf(bst, np);
+ * -----------------------------
+ * This function returns the address of the package's part of
+ * the node np.
+ */
+
+static linksT *LinksOf(bstADT bst, void *np)
+{
+    return ((linksT *) ((char *) np + bst->linksAt));
+}
+
+/*
+ * Function: Seek
+ * Usage: slot = Seek(bst, kp);
  * ----------------------------
- * This function returns the address of the package's own record
- * inside the node t.
+ * This function searches the tree for a key and returns the
+ * address of the pointer at which the search stopped.  That
+ * pointer is either the top field of the tree or a child field
+ * of some node.  It refers to the node that contains the key
+ * or, if there is no such node, it is NULL and marks the place
+ * where the key would have to be added.  Returning the address
+ * of the pointer rather than its value lets the same function
+ * serve searches, insertions and deletions.
  */
 
-static bstDataT *BSTData(bstADT bst, treeT t)
+static void **Seek(bstADT bst, void *kp)
 {
-    return ((bstDataT *) ((char *) t + bst->dataOffset));
+    void **slot;
+    int cmp;
+
+    slot = &bst->top;
+    while (*slot != NULL) {
+        cmp = bst->compare(kp, *slot);
+        if (cmp == 0) break;
+        slot = &LinksOf(bst, *slot)->child[cmp > 0];
+    }
+    return (slot);
 }
 
 /*
- * Function: NewNode
- * Usage: t = NewNode(bst, kp, clientData);
- * ----------------------------------------
- * This function allocates a node with no children and calls the
- * client's initialization function to fill in the key and any
- * other client data.
+ * Function: Detach
+ * Usage: Detach(bst, slot);
+ * -------------------------
+ * This function takes out of the tree the node to which *slot
+ * refers.  A node that lacks a child on either side is replaced
+ * by its child on the other side, which may be NULL as well.  A
+ * node with two children is replaced by the node that comes
+ * just before it in key order, which is the last node of its
+ * Before subtree.  That node has nothing on its After side, so
+ * it can first be detached in the simple way and then be given
+ * both subtrees of the node that is leaving.
  */
 
-static treeT NewNode(bstADT bst, void *kp, void *clientData)
+static void Detach(bstADT bst, void **slot)
 {
-    treeT t;
-    bstDataT *dp;
+    linksT *gone, *heir;
+    void **from, *np;
+    int side;
 
-    t = GetBlock(bst->totalSize);
-    dp = BSTData(bst, t);
-    dp->left = dp->right = NULL;
-    bst->nodeInitFn(t, kp, clientData);
-    return (t);
+    gone = LinksOf(bst, *slot);
+    for (side = Before; side <= After; side++) {
+        if (gone->child[side] == NULL) {
+            *slot = gone->child[!side];
+            return;
+        }
+    }
+    from = &gone->child[Before];
+    while ((heir = LinksOf(bst, *from))->child[After] != NULL) {
+        from = &heir->child[After];
+    }
+    np = *from;
+    *from = heir->child[Before];
+    *heir = *gone;
+    *slot = np;
 }
 
 /*
- * Function: RecFreeTree
- * Usage: RecFreeTree(bst, t, freeNodeFn);
- * ---------------------------------------
- * This function frees the nodes of the tree t in postorder, so
- * that a node is released only after both of its subtrees.
+ * Function: Walk
+ * Usage: Walk(bst, np, turn, fn, clientData);
+ * -------------------------------------------
+ * This function goes through the subtree whose root is np and
+ * calls fn for each of its nodes in the turn selected by the
+ * caller (see MapBST); if turn is not 0, 1 or 2, fn is never
+ * called.  The children are copied before anything else is
+ * done, so fn is free to release the node it receives.
  */
 
-static void RecFreeTree(bstADT bst, treeT t, nodeFnT freeNodeFn)
+static void Walk(bstADT bst, void *np, int turn, nodeFnT fn,
+                 void *clientData)
 {
-    bstDataT *dp;
+    linksT copy;
+    int i;
 
-    if (t == NULL) return;
-    dp = BSTData(bst, t);
-    RecFreeTree(bst, dp->left, freeNodeFn);
-    RecFreeTree(bst, dp->right, freeNodeFn);
-    if (freeNodeFn == NULL) {
-        FreeBlock(t);
-    } else {
-        freeNodeFn(t, NULL);
+    if (np == NULL) return;
+    copy = *LinksOf(bst, np);
+    for (i = 0; i <= 2; i++) {
+        if (i == turn) fn(np, clientData);
+        if (i < 2) Walk(bst, copy.child[i], turn, fn, clientData);
     }
 }
 
 /*
- * Function: RecMapBST
- * Usage: RecMapBST(fn, bst, t, order, clientData);
- * ------------------------------------------------
- * This function applies fn to every node of the tree t.  The
- * position of the call for the node itself, relative to the
- * recursive calls for the two subtrees, depends on the order.
- * The children are read before fn is called, so fn may safely
- * free the node in a postorder traversal.
+ * Function: ReleaseNode
+ * ---------------------
+ * This is the function FreeBST applies to the nodes when the
+ * client has not supplied one.
  */
 
-static void RecMapBST(nodeFnT fn, bstADT bst, treeT t,
-                      traversalOrderT order, void *clientData)
+static void ReleaseNode(void *np, void *clientData)
 {
-    treeT left, right;
-
-    if (t == NULL) return;
-    left = BSTData(bst, t)->left;
-    right = BSTData(bst, t)->right;
-    if (order == PreOrder) fn(t, clientData);
-    RecMapBST(fn, bst, left, order, clientData);
-    if (order == InOrder) fn(t, clientData);
-    RecMapBST(fn, bst, right, order, clientData);
-    if (order == PostOrder) fn(t, clientData);
+    FreeBlock(np);
 }

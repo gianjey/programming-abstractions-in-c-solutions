@@ -1,14 +1,26 @@
 /*
  * File: set.c
  * -----------
- * This file implements the set.h interface on top of the binary
- * search tree package, which is the strategy of section 15.3 of
- * the book: each element is the key of one node of a tree.  The
- * set is also a collection type, as explained in section 15.4,
- * so that the functions in iterator.h work on it.
+ * This file implements the set.h interface.  It adopts the
+ * strategy of section 15.3 of the book, which stores the
+ * elements of a set as the keys of a binary search tree (bst.h)
+ * and makes the set a collection type for iterator.h; the code
+ * itself was written for this repository.
+ *
+ * A node of the tree contains nothing but its key, which is an
+ * int in an integer set and a pointer in a pointer set.  The
+ * set remembers the size of its keys, so the code below never
+ * has to ask which of the two it is dealing with: an element is
+ * always handled through its address, the way the tree package
+ * and the comparison functions want it.  For the same reason
+ * the address of a node of one set can be given directly as the
+ * key to insert into, or look up in, another set of the same
+ * kind, and the operations on whole sets are written as walks
+ * of the tree of one operand.
  */
 
 #include <stdio.h>
+#include <string.h>
 #include "genlib.h"
 #include "cmpfn.h"
 #include "bst.h"
@@ -19,306 +31,376 @@
 /*
  * Type: setCDT
  * ------------
- * This is the concrete type of a set.  The iterator header must
- * be the first field.
+ * This is the concrete type of a set.  The iterator package
+ * requires its header to be the first field.
+ *
+ *   kind  -- class of the set (integers or pointers)
+ *   order -- function that compares two elements
+ *   tree  -- binary search tree whose keys are the elements
+ *   size  -- number of elements
+ *   width -- number of bytes in one element
  */
 
 struct setCDT {
     iteratorHeaderT header;
-    setClassT class;
-    cmpFnT cmpFn;
-    int nElements;
-    bstADT bst;
+    setClassT kind;
+    cmpFnT order;
+    bstADT tree;
+    int size;
+    int width;
 };
 
 /*
- * Type: setElementT
- * -----------------
- * A variable of this type has room for an element of either
- * class.  The private functions receive the address of such a
- * variable, which lets most of the code ignore the class.
+ * Type: transferT
+ * ---------------
+ * This record is the client data of a walk that copies elements
+ * from one set to another.  If filter is not NULL, an element
+ * is copied only when its membership in filter is the one given
+ * by member.
  */
 
-typedef union {
-    int intRep;
-    void *ptrRep;
-} setElementT;
+typedef struct {
+    setADT target;
+    setADT filter;
+    bool member;
+} transferT;
+
+/*
+ * Type: tallyT
+ * ------------
+ * This record is the client data of a walk that counts the
+ * elements that do not belong to another set.
+ */
+
+typedef struct {
+    setADT other;
+    int absent;
+} tallyT;
 
 /* Private function prototypes */
 
-static setADT NewSet(setClassT class, cmpFnT cmpFn);
-static void InitSetNodeFn(void *np, void *kp, void *clientData);
-static void FreeNodeFn(void *np, void *clientData);
-static void AddERef(setADT set, void *ep);
-static void DeleteERef(setADT set, void *ep);
-static bool TestERef(setADT set, void *ep);
-static void CheckSameType(setADT s1, setADT s2, string name);
-static iteratorADT NewSetIterator(void *collection);
-static void AddElementToIterator(void *np, void *clientData);
+static setADT EmptySet(setClassT kind, cmpFnT order);
+static void Demand(setADT set, setClassT kind, string caller);
+static void DemandSameKind(setADT s1, setADT s2, string caller);
+static void KeepKey(void *np, void *kp, void *clientData);
+static bool Holds(setADT set, void *kp);
+static void Drop(setADT set, void *kp);
+static void Transfer(setADT source, setADT target, setADT filter,
+                     bool member);
+static void TransferKey(void *np, void *clientData);
+static void TallyKey(void *np, void *clientData);
+static iteratorADT SnapshotOfSet(void *collection);
+static void SnapshotKey(void *np, void *clientData);
 
 /* Exported entries */
 
 setADT NewIntSet(void)
 {
-    return (NewSet(IntSet, IntCmpFn));
+    return (EmptySet(IntSet, IntCmpFn));
 }
 
 setADT NewPtrSet(cmpFnT cmpFn)
 {
-    return (NewSet(PtrSet, cmpFn));
+    return (EmptySet(PtrSet, cmpFn));
 }
 
 void FreeSet(setADT set)
 {
-    FreeBST(set->bst, FreeNodeFn);
+    FreeBST(set->tree, NULL);
     FreeBlock(set);
 }
 
 setClassT GetSetClass(setADT set)
 {
-    return (set->class);
+    return (set->kind);
 }
 
 cmpFnT GetCompareFunction(setADT set)
 {
-    return (set->cmpFn);
+    return (set->order);
 }
 
 int NElements(setADT set)
 {
-    return (set->nElements);
+    return (set->size);
 }
 
 bool SetIsEmpty(setADT set)
 {
-    return (set->nElements == 0);
+    return (set->size == 0);
 }
 
 void AddIntElement(setADT set, int element)
 {
-    if (set->class != IntSet) Error("Set is not an integer set");
-    AddERef(set, &element);
+    Demand(set, IntSet, "AddIntElement");
+    (void) InsertBSTNode(set->tree, &element, set);
 }
 
 void AddPtrElement(setADT set, void *element)
 {
-    if (set->class != PtrSet) Error("Set is not a pointer set");
-    AddERef(set, &element);
+    Demand(set, PtrSet, "AddPtrElement");
+    (void) InsertBSTNode(set->tree, &element, set);
 }
 
 void DeleteIntElement(setADT set, int element)
 {
-    if (set->class != IntSet) Error("Set is not an integer set");
-    DeleteERef(set, &element);
+    Demand(set, IntSet, "DeleteIntElement");
+    Drop(set, &element);
 }
 
 void DeletePtrElement(setADT set, void *element)
 {
-    if (set->class != PtrSet) Error("Set is not a pointer set");
-    DeleteERef(set, &element);
+    Demand(set, PtrSet, "DeletePtrElement");
+    Drop(set, &element);
 }
 
 bool IsIntElement(setADT set, int element)
 {
-    if (set->class != IntSet) Error("Set is not an integer set");
-    return (TestERef(set, &element));
+    Demand(set, IntSet, "IsIntElement");
+    return (Holds(set, &element));
 }
 
 bool IsPtrElement(setADT set, void *element)
 {
-    if (set->class != PtrSet) Error("Set is not a pointer set");
-    return (TestERef(set, &element));
+    Demand(set, PtrSet, "IsPtrElement");
+    return (Holds(set, &element));
 }
+
+/*
+ * Implementation notes: SetEqual, IsSubset
+ * ----------------------------------------
+ * A set with more elements than another cannot be contained in
+ * it, so IsSubset walks the tree of s1 only when the sizes
+ * allow a positive answer; the walk counts the elements of s1
+ * that s2 lacks.  Two sets are equal when they have the same
+ * size and one is contained in the other.
+ */
 
 bool SetEqual(setADT s1, setADT s2)
 {
-    CheckSameType(s1, s2, "SetEqual");
-    return (s1->nElements == s2->nElements && IsSubset(s1, s2));
+    DemandSameKind(s1, s2, "SetEqual");
+    return (s1->size == s2->size && IsSubset(s1, s2));
 }
 
 bool IsSubset(setADT s1, setADT s2)
 {
-    iteratorADT iterator;
-    setElementT element;
-    bool result;
+    tallyT tally;
 
-    CheckSameType(s1, s2, "IsSubset");
-    result = TRUE;
-    iterator = NewIterator(s1);
-    while (result && StepIterator(iterator, &element)) {
-        if (!TestERef(s2, &element)) result = FALSE;
-    }
-    FreeIterator(iterator);
-    return (result);
+    DemandSameKind(s1, s2, "IsSubset");
+    if (s1->size > s2->size) return (FALSE);
+    tally.other = s2;
+    tally.absent = 0;
+    MapBST(TallyKey, s1->tree, InOrder, &tally);
+    return (tally.absent == 0);
 }
+
+/*
+ * Implementation notes: Union, Intersection, SetDifference
+ * --------------------------------------------------------
+ * Each result starts as an empty set of the same kind as the
+ * operands and is filled by Transfer.  The union receives all
+ * the elements of both operands (the tree ignores the ones it
+ * already has).  The other two results are selections from s1:
+ * the elements that are also in s2, and the ones that are not.
+ */
 
 setADT Union(setADT s1, setADT s2)
 {
-    iteratorADT iterator;
-    setElementT element;
-    setADT set;
+    setADT result;
 
-    CheckSameType(s1, s2, "Union");
-    set = NewSet(s1->class, s1->cmpFn);
-    iterator = NewIterator(s1);
-    while (StepIterator(iterator, &element)) {
-        AddERef(set, &element);
-    }
-    FreeIterator(iterator);
-    iterator = NewIterator(s2);
-    while (StepIterator(iterator, &element)) {
-        AddERef(set, &element);
-    }
-    FreeIterator(iterator);
-    return (set);
+    DemandSameKind(s1, s2, "Union");
+    result = EmptySet(s1->kind, s1->order);
+    Transfer(s1, result, NULL, FALSE);
+    Transfer(s2, result, NULL, FALSE);
+    return (result);
 }
 
 setADT Intersection(setADT s1, setADT s2)
 {
-    iteratorADT iterator;
-    setElementT element;
-    setADT set;
+    setADT result;
 
-    CheckSameType(s1, s2, "Intersection");
-    set = NewSet(s1->class, s1->cmpFn);
-    iterator = NewIterator(s1);
-    while (StepIterator(iterator, &element)) {
-        if (TestERef(s2, &element)) AddERef(set, &element);
-    }
-    FreeIterator(iterator);
-    return (set);
+    DemandSameKind(s1, s2, "Intersection");
+    result = EmptySet(s1->kind, s1->order);
+    Transfer(s1, result, s2, TRUE);
+    return (result);
 }
 
 setADT SetDifference(setADT s1, setADT s2)
 {
-    iteratorADT iterator;
-    setElementT element;
-    setADT set;
+    setADT result;
 
-    CheckSameType(s1, s2, "SetDifference");
-    set = NewSet(s1->class, s1->cmpFn);
-    iterator = NewIterator(s1);
-    while (StepIterator(iterator, &element)) {
-        if (!TestERef(s2, &element)) AddERef(set, &element);
-    }
-    FreeIterator(iterator);
-    return (set);
+    DemandSameKind(s1, s2, "SetDifference");
+    result = EmptySet(s1->kind, s1->order);
+    Transfer(s1, result, s2, FALSE);
+    return (result);
 }
 
 /* Private functions */
 
 /*
- * Function: NewSet
- * Usage: set = NewSet(class, cmpFn);
- * ----------------------------------
- * This function is the common part of the two constructors.
+ * Function: EmptySet
+ * Usage: set = EmptySet(kind, order);
+ * -----------------------------------
+ * This function creates a set with no elements.  Both
+ * constructors, and the functions that return a new set, use
+ * it.
  */
 
-static setADT NewSet(setClassT class, cmpFnT cmpFn)
+static setADT EmptySet(setClassT kind, cmpFnT order)
 {
     setADT set;
 
     set = New(setADT);
-    EnableIteration(set, NewSetIterator);
-    set->class = class;
-    set->cmpFn = cmpFn;
-    set->nElements = 0;
-    set->bst = NewBST(sizeof (setElementT), cmpFn, InitSetNodeFn);
+    set->kind = kind;
+    set->order = order;
+    set->size = 0;
+    set->width = (kind == IntSet) ? sizeof (int) : sizeof (void *);
+    set->tree = NewBST(set->width, order, KeepKey);
+    EnableIteration(set, SnapshotOfSet);
     return (set);
 }
 
 /*
- * Functions: InitSetNodeFn, FreeNodeFn
- * ------------------------------------
- * These are the callback functions the tree package needs.  The
- * first one is called only when a node is really created, which
- * makes it the right place to count the new element; its client
- * data is the set.
+ * Functions: Demand, DemandSameKind
+ * Usage: Demand(set, IntSet, "AddIntElement");
+ *        DemandSameKind(s1, s2, "Union");
+ * --------------------------------------------
+ * These functions check the arguments of the exported function
+ * named by caller and report an error on its behalf.  Demand
+ * verifies that a set has the class the function is meant for.
+ * DemandSameKind verifies that two sets can be combined, that
+ * is, that they have the same class and are ordered by the same
+ * comparison function.
  */
 
-static void InitSetNodeFn(void *np, void *kp, void *clientData)
+static void Demand(setADT set, setClassT kind, string caller)
 {
-    setADT set = (setADT) clientData;
-
-    switch (set->class) {
-      case IntSet: *((int *) np) = *((int *) kp); break;
-      case PtrSet: *((void **) np) = *((void **) kp); break;
+    if (set->kind == kind) return;
+    if (kind == IntSet) {
+        Error("%s: The elements of this set are not integers", caller);
+    } else {
+        Error("%s: The elements of this set are not pointers", caller);
     }
-    set->nElements++;
 }
 
-static void FreeNodeFn(void *np, void *clientData)
+static void DemandSameKind(setADT s1, setADT s2, string caller)
 {
-    FreeBlock(np);
+    if (s1->kind != s2->kind || s1->order != s2->order) {
+        Error("%s: The two sets are not of the same kind", caller);
+    }
 }
 
 /*
- * Functions: AddERef, DeleteERef, TestERef
- * ----------------------------------------
- * These functions do the work of the exported functions with
- * the same purpose.  They take the address of the element, so
- * they are the same for both classes.
+ * Function: KeepKey
+ * ----------------
+ * The tree package calls this function when it has created a
+ * node for a key it did not have, and never otherwise, which
+ * makes it the place to count the elements.  The client data of
+ * an insertion is the set that owns the tree.
  */
 
-static void AddERef(setADT set, void *ep)
+static void KeepKey(void *np, void *kp, void *clientData)
 {
-    (void) InsertBSTNode(set->bst, ep, set);
+    setADT set;
+
+    set = clientData;
+    memcpy(np, kp, set->width);
+    set->size++;
 }
 
-static void DeleteERef(setADT set, void *ep)
+/*
+ * Functions: Holds, Drop
+ * Usage: if (Holds(set, &element)) . . .
+ *        Drop(set, &element);
+ * --------------------------------------
+ * Holds returns TRUE if the element stored at address kp
+ * belongs to the set.  Drop removes it, if it is there: the
+ * tree package only detaches the node, which must then be
+ * freed here.
+ */
+
+static bool Holds(setADT set, void *kp)
+{
+    return (FindBSTNode(set->tree, kp) != NULL);
+}
+
+static void Drop(setADT set, void *kp)
 {
     void *np;
 
-    np = DeleteBSTNode(set->bst, ep);
-    if (np != NULL) {
-        FreeBlock(np);
-        set->nElements--;
-    }
-}
-
-static bool TestERef(setADT set, void *ep)
-{
-    return (FindBSTNode(set->bst, ep) != NULL);
+    np = DeleteBSTNode(set->tree, kp);
+    if (np == NULL) return;
+    FreeBlock(np);
+    set->size--;
 }
 
 /*
- * Function: CheckSameType
- * Usage: CheckSameType(s1, s2, "Union");
- * --------------------------------------
- * This function reports an error, which mentions the name of
- * the calling function, unless the two sets have the same class
- * and the same comparison function.
+ * Functions: Transfer, TransferKey
+ * Usage: Transfer(source, target, filter, member);
+ * ------------------------------------------------
+ * Transfer adds elements of source to target: all of them if
+ * filter is NULL, otherwise those for which "belongs to filter"
+ * has the truth value member.  TransferKey is the function
+ * applied to each node of the tree of source.
  */
 
-static void CheckSameType(setADT s1, setADT s2, string name)
+static void Transfer(setADT source, setADT target, setADT filter,
+                     bool member)
 {
-    if (s1->class != s2->class || s1->cmpFn != s2->cmpFn) {
-        Error("%s: Set types do not match", name);
-    }
+    transferT transfer;
+
+    transfer.target = target;
+    transfer.filter = filter;
+    transfer.member = member;
+    MapBST(TransferKey, source->tree, InOrder, &transfer);
+}
+
+static void TransferKey(void *np, void *clientData)
+{
+    transferT *tp;
+
+    tp = clientData;
+    if (tp->filter != NULL && Holds(tp->filter, np) != tp->member) return;
+    (void) InsertBSTNode(tp->target->tree, np, tp->target);
 }
 
 /*
- * Functions: NewSetIterator, AddElementToIterator
- * -----------------------------------------------
- * NewSetIterator is the function registered with the iterator
- * package.  An inorder walk of the tree delivers the elements
- * in increasing order, so the iterator list does not need to
- * sort them again.
+ * Function: TallyKey
+ * ------------------
+ * This function is applied to each node of a tree by IsSubset.
+ * It counts the keys that are missing from the other set.
  */
 
-static iteratorADT NewSetIterator(void *collection)
+static void TallyKey(void *np, void *clientData)
 {
-    setADT set = collection;
-    int elementSize;
-    iteratorADT iterator;
+    tallyT *tp;
 
-    elementSize = (set->class == IntSet) ? sizeof (int) : sizeof (void *);
-    iterator = NewIteratorList(elementSize, UnsortedFn);
-    MapBST(AddElementToIterator, set->bst, InOrder, iterator);
-    return (iterator);
+    tp = clientData;
+    if (!Holds(tp->other, np)) tp->absent++;
 }
 
-static void AddElementToIterator(void *np, void *clientData)
+/*
+ * Functions: SnapshotOfSet, SnapshotKey
+ * -------------------------------------
+ * SnapshotOfSet is the function that EmptySet registers with
+ * the iterator package: it creates the iterator for a set.  The
+ * keys are appended during an inorder walk of the tree, which
+ * meets them in increasing order, so the iterator is told not
+ * to sort them.
+ */
+
+static iteratorADT SnapshotOfSet(void *collection)
 {
-    AddToIteratorList((iteratorADT) clientData, np);
+    setADT set;
+    iteratorADT snapshot;
+
+    set = collection;
+    snapshot = NewIteratorList(set->width, UnsortedFn);
+    MapBST(SnapshotKey, set->tree, InOrder, snapshot);
+    return (snapshot);
+}
+
+static void SnapshotKey(void *np, void *clientData)
+{
+    AddToIteratorList(clientData, np);
 }

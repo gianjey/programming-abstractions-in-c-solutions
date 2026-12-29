@@ -120,7 +120,7 @@ queueElementT Dequeue(queueADT queue)
 {
     queueElementT result;
 
-    if (queue->count == 0) Error("Dequeue: queue is empty");
+    if (queue->count == 0) Error("Dequeue: the queue has no elements");
     result = queue->heap[0].value;
     queue->count--;
     queue->heap[0] = queue->heap[queue->count];
@@ -161,7 +161,7 @@ queueElementT GetQueueElement(queueADT queue, int index)
     int i, count;
 
     if (index < 0 || index >= queue->count) {
-        Error("Queue element is out of range");
+        Error("GetQueueElement: index %d is outside the queue", index);
     }
     count = queue->count;
     copy = NewArray(count, entryT);

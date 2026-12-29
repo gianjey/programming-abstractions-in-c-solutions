@@ -18,18 +18,17 @@
  * ------------------
  * This macro expands into the definition of a comparison
  * function called name for values of the given type, which must
- * support the relational operators.
+ * support the relational operators.  The function answers -1 if
+ * the first value is the smaller one; otherwise its result is
+ * the truth value of "the two values differ", that is 0 or 1.
  */
 
 #define DefineCmpFn(name, type) \
     int name(const void *p1, const void *p2) \
     { \
-        type v1; \
-        type v2; \
-        v1 = *((type *) p1); \
-        v2 = *((type *) p2); \
-        if (v1 == v2) return (0); \
-        return ((v1 < v2) ? -1 : +1); \
+        type const *first = p1; \
+        type const *second = p2; \
+        return ((*first < *second) ? -1 : (*first != *second)); \
     }
 
 DefineCmpFn(IntCmpFn, int)

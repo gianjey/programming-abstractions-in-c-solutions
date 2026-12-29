@@ -52,14 +52,14 @@
 struct lexiconCDT {
     string *words;
     long count;
-    long size;
+    long capacity;
 };
 
 /* Private function prototypes */
 
 static string NormalizeWord(string word);
 static long FindPosition(lexiconADT lexicon, string key);
-static void ExpandLexicon(lexiconADT lexicon);
+static void MakeRoomForWord(lexiconADT lexicon);
 static void RemoveDuplicates(lexiconADT lexicon);
 static int CompareWords(const void *p1, const void *p2);
 
@@ -72,7 +72,7 @@ lexiconADT NewLexicon(void)
     lexicon = New(lexiconADT);
     lexicon->words = NewArray(InitialLexiconSize, string);
     lexicon->count = 0;
-    lexicon->size = InitialLexiconSize;
+    lexicon->capacity = InitialLexiconSize;
     return (lexicon);
 }
 
@@ -97,7 +97,7 @@ void ClearLexicon(lexiconADT lexicon)
     FreeBlock(lexicon->words);
     lexicon->words = NewArray(InitialLexiconSize, string);
     lexicon->count = 0;
-    lexicon->size = InitialLexiconSize;
+    lexicon->capacity = InitialLexiconSize;
 }
 
 void ReadLexiconFile(lexiconADT lexicon, string filename)
@@ -114,7 +114,7 @@ void ReadLexiconFile(lexiconADT lexicon, string filename)
         if (word[0] == '\0') {
             FreeBlock(word);
         } else {
-            if (lexicon->count == lexicon->size) ExpandLexicon(lexicon);
+            MakeRoomForWord(lexicon);
             lexicon->words[lexicon->count++] = word;
         }
     }
@@ -135,7 +135,7 @@ void AddWordToLexicon(lexiconADT lexicon, string word)
         FreeBlock(key);
         return;
     }
-    if (lexicon->count == lexicon->size) ExpandLexicon(lexicon);
+    MakeRoomForWord(lexicon);
     for (i = lexicon->count; i > pos; i--) {
         lexicon->words[i] = lexicon->words[i - 1];
     }
@@ -230,41 +230,40 @@ static string NormalizeWord(string word)
 
 static long FindPosition(lexiconADT lexicon, string key)
 {
-    long lh, rh, mid;
+    long low, high, middle;
 
-    lh = 0;
-    rh = lexicon->count;
-    while (lh < rh) {
-        mid = lh + (rh - lh) / 2;
-        if (strcmp(lexicon->words[mid], key) < 0) {
-            lh = mid + 1;
+    low = 0;
+    high = lexicon->count;
+    while (low < high) {
+        middle = low + (high - low) / 2;
+        if (strcmp(lexicon->words[middle], key) < 0) {
+            low = middle + 1;
         } else {
-            rh = mid;
+            high = middle;
         }
     }
-    return (lh);
+    return (low);
 }
 
 /*
- * Function: ExpandLexicon
- * Usage: ExpandLexicon(lexicon);
- * ------------------------------
- * Doubles the capacity of the array of words.
+ * Function: MakeRoomForWord
+ * Usage: MakeRoomForWord(lexicon);
+ * --------------------------------
+ * Guarantees that the array can take one more word.  When every
+ * element is in use, the words move to an array with twice the
+ * capacity and the old array is released.
  */
 
-static void ExpandLexicon(lexiconADT lexicon)
+static void MakeRoomForWord(lexiconADT lexicon)
 {
-    string *array;
-    long i, newSize;
+    string *larger;
 
-    newSize = lexicon->size * 2;
-    array = NewArray(newSize, string);
-    for (i = 0; i < lexicon->count; i++) {
-        array[i] = lexicon->words[i];
-    }
+    if (lexicon->count < lexicon->capacity) return;
+    larger = NewArray(2 * lexicon->capacity, string);
+    memcpy(larger, lexicon->words, lexicon->count * sizeof(string));
     FreeBlock(lexicon->words);
-    lexicon->words = array;
-    lexicon->size = newSize;
+    lexicon->words = larger;
+    lexicon->capacity *= 2;
 }
 
 /*

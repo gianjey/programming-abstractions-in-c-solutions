@@ -9,13 +9,14 @@ general binary search tree interface `bst.h`, and share the files in `common/`:
 | File | Contents |
 |------|----------|
 | `common/bst.h` | The `bst.h` interface (types and prototypes as in Figure 13-9) |
-| `common/bst.c` | Implementation without balancing, organized like the one in Figure 13-10: each node is one block holding the client's data followed by the package's own record |
+| `common/bst.c` | Implementation without balancing. As the interface requires, each node is one block holding the client's data followed by the package's own record; the code is not that of Figure 13-10 (the children of a node are an array indexed by side, and searching, inserting and deleting are loops that share one helper) |
 | `common/cmpfn.h`, `common/cmpfn.c` | Comparison functions (`IntCmpFn`, `StringCmpFn`, ...) that `bst.h` relies on; `cslib` does not include them |
 | `common/bsttest.c` | Self-checking test program for any implementation of `bst.h`; it is the test for exercises 11, 12 and 13 |
 | `common/bstcheck.h` | Declares `BSTBalanceDataIsValid`, a debugging function that each `bst.c` of this chapter defines so that the test can verify balance factors and node colors, which clients cannot see. It is not part of the book's interface |
 
 All these files keep the type and function names of the book's interfaces, but the code was
-written for this repository.
+written for this repository. The same holds for the `bst.c` of exercises 11, 12 and 13, which
+start from `common/bst.c`, and for `ex14/bsttab.c`.
 
 ## Programming exercises
 
@@ -31,7 +32,7 @@ written for this repository.
 | 8 | Write `IsBalanced`, visiting each node only once. | `ex08.c` | A single recursive function returns both the height and the verdict. Tested with balanced trees, chains, and trees that are unbalanced at the root or only at an inner node. |
 | 9 | Write `HasBinarySearchProperty`, which checks that a binary tree is a legal binary search tree. | `ex09.c` | Verifies that an inorder walk is strictly increasing. No input: the program builds nine trees by hand, including two in which every node agrees with its own children but a deeper key is on the wrong side of the root. |
 | 10 | Write a test program for the `bst` package that draws the tree with the graphics library. | `ex10/ex10.c` (plus `common/`) | Reads keys until a blank line and writes the drawing to `graphics.ps`. `graphics.h` cannot draw text, so the key halves of the boxes are empty (the exercise allows this); the program prints each key with the column and level of its box. Checked by reading the PostScript coordinates for the First…Fifth example, for 60 keys and for a single key. |
-| 11 | Make the `bst` package keep the tree balanced on insertion with the AVL algorithm. | `ex11/bst.c`, tested by `common/bsttest.c` | Deletion is not part of this exercise: here it uses the plain algorithm and then rebuilds the tree in balanced form, which is correct but O(N). The test reports 0 errors and a tree that satisfies the AVL condition at every check (height 13 for 5000 keys inserted in order). |
+| 11 | Make the `bst` package keep the tree balanced on insertion with the AVL algorithm. | `ex11/bst.c`, tested by `common/bsttest.c` | Deletion is not part of this exercise: here it finds the node and rebuilds the tree in balanced form from all the other nodes, which is correct but O(N). The test reports 0 errors and a tree that satisfies the AVL condition at every check (height 13 for 5000 keys inserted in order). |
 | 12 | Make `DeleteBSTNode` rebalance the AVL tree as well. | `ex12/bst.c`, tested by `common/bsttest.c` | Deletion rebalances on the way back to the root in O(log N). Same test as exercise 11, 0 errors, always balanced. |
 | 13 | Reimplement the `bst` package with red-black trees. | `ex13/bst.c`, tested by `common/bsttest.c` | Insertion follows the three cases of Figure 13-14. Deletion, which the exercise does not describe, also restores the red-black rules. The test reports 0 errors; the tree is not always AVL-balanced (expected) but its height never exceeds 2 log2(N + 1). |
 | 14 | Complete the symbol table built on `bst.h`: `FreeSymbolTable`, `MapSymbolTable` and `DeleteSymbol`. | `ex14/symtab.h`, `ex14/bsttab.c`, `ex14/ex14.c` (plus `common/`) | `MapSymbolTable` visits the keys in ascending order. No input. The same test gives identical output when linked with the `bst.c` of exercises 11, 12 and 13. |

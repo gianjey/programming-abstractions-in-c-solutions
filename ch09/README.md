@@ -5,8 +5,9 @@ the chapter, which is built around an editor buffer (`buffer.h`) implemented in 
 
 Every exercise is a folder that contains a complete program: the interface `buffer.h`, one or more implementations of
 it and the command-driven editor `editor.c` used to try it. The interface and the editor follow the ones given in
-the book (same function names and behavior) but the code is written from scratch. The folders do not depend on each
-other, so the files shared by several exercises are repeated.
+the book (same function names and behavior) but the code is written from scratch: the editor looks its simple commands
+up in a table and answers `Invalid command` to a line it cannot execute. The folders do not depend on each other, so
+the files shared by several exercises are repeated.
 
 The editor reads one command per line, prints the buffer after each command with a caret under the cursor, and stops
 at `Q` or at end of input. Basic commands: `Itext` insert, `F` / `B` move forward / backward, `J` / `E` jump to the
@@ -30,7 +31,10 @@ start / end, `D` delete the next character, `H` help.
 
 In exercises 5 to 10 the "array" representation is the expandable one of exercise 1 rather than the fixed-size one
 of the book, and the two-stack representation uses a small stack module (`stack.h`, `stack.c`) with the function
-names of the stack interface of Chapter 8.
+names of the stack interface of Chapter 8. The three buffer implementations use the representations described in the
+chapter (one array, two stacks, a linked list with a dummy cell) but none of them reproduces the code of the book:
+the array version shifts its text with two private functions (`OpenGap`, `CloseGap`), the two-stack version moves
+characters with a private `Shift` function, and the list version keeps the dummy cell inside the buffer structure.
 
 The random tests mentioned above were run with a separate driver that applies the same pseudo-random sequence of
 operations to the buffer and to a trivial reference model and compares the two displays after every operation; the

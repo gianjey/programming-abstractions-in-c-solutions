@@ -1,32 +1,45 @@
 /*
  * File: stack.c
  * -------------
- * Implementation of the stack.h interface with a dynamic array
- * that doubles when it becomes full.
+ * Implementation of the stack.h interface, written for this
+ * repository.  The characters are stored in a heap array that is
+ * replaced by a larger one each time it fills up, so a stack is
+ * never full.
  */
 
 #include <stdio.h>
+#include <string.h>
 #include "genlib.h"
 #include "stack.h"
 
-#define InitialStackSize 8
+/*
+ * Constants: FirstLimit, GrowthFactor
+ * -----------------------------------
+ * A new stack has room for FirstLimit elements; every time the
+ * room is exhausted it is multiplied by GrowthFactor.
+ */
+
+#define FirstLimit 8
+#define GrowthFactor 2
 
 /*
  * Type: stackCDT
  * --------------
- * elements is a dynamic array of size entries; the first count
- * are in use and the top of the stack is elements[count - 1].
+ * store is the array of elements and limit the number of
+ * elements it has room for.  height is the number of elements on
+ * the stack: store[0] is the bottom one and store[height - 1]
+ * the top one.
  */
 
 struct stackCDT {
-    stackElementT *elements;
-    int count;
-    int size;
+    stackElementT *store;
+    int height;
+    int limit;
 };
 
 /* Private function prototypes */
 
-static void ExpandStack(stackADT stack);
+static void Enlarge(stackADT stack);
 
 /* Exported entries */
 
@@ -35,33 +48,35 @@ stackADT NewStack(void)
     stackADT stack;
 
     stack = New(stackADT);
-    stack->elements = NewArray(InitialStackSize, stackElementT);
-    stack->count = 0;
-    stack->size = InitialStackSize;
+    stack->limit = FirstLimit;
+    stack->height = 0;
+    stack->store = NewArray(stack->limit, stackElementT);
     return (stack);
 }
 
 void FreeStack(stackADT stack)
 {
-    FreeBlock(stack->elements);
+    FreeBlock(stack->store);
     FreeBlock(stack);
 }
 
 void Push(stackADT stack, stackElementT element)
 {
-    if (stack->count == stack->size) ExpandStack(stack);
-    stack->elements[stack->count++] = element;
+    if (stack->height >= stack->limit) Enlarge(stack);
+    stack->store[stack->height] = element;
+    stack->height++;
 }
 
 stackElementT Pop(stackADT stack)
 {
-    if (StackIsEmpty(stack)) Error("Pop of an empty stack");
-    return (stack->elements[--stack->count]);
+    if (stack->height < 1) Error("Pop: there is nothing on the stack");
+    stack->height--;
+    return (stack->store[stack->height]);
 }
 
 bool StackIsEmpty(stackADT stack)
 {
-    return (stack->count == 0);
+    return (stack->height == 0);
 }
 
 bool StackIsFull(stackADT stack)
@@ -71,30 +86,44 @@ bool StackIsFull(stackADT stack)
 
 int StackDepth(stackADT stack)
 {
-    return (stack->count);
+    return (stack->height);
 }
+
+/*
+ * Implementation notes: GetStackElement
+ * -------------------------------------
+ * The index counts from the top of the stack and the array from
+ * the bottom, so the two positions always add up to height - 1.
+ */
 
 stackElementT GetStackElement(stackADT stack, int index)
 {
-    if (index < 0 || index >= stack->count) {
-        Error("Non-existent stack element");
+    int slot;
+
+    slot = stack->height - 1 - index;
+    if (slot < 0 || slot >= stack->height) {
+        Error("GetStackElement: index %d is outside the stack", index);
     }
-    return (stack->elements[stack->count - index - 1]);
+    return (stack->store[slot]);
 }
 
 /* Private functions */
 
-static void ExpandStack(stackADT stack)
-{
-    stackElementT *array;
-    int i, newSize;
+/*
+ * Function: Enlarge
+ * Usage: Enlarge(stack);
+ * ----------------------
+ * Replaces the array of the stack with one GrowthFactor times
+ * larger that holds the same elements.
+ */
 
-    newSize = stack->size * 2;
-    array = NewArray(newSize, stackElementT);
-    for (i = 0; i < stack->count; i++) {
-        array[i] = stack->elements[i];
-    }
-    FreeBlock(stack->elements);
-    stack->elements = array;
-    stack->size = newSize;
+static void Enlarge(stackADT stack)
+{
+    stackElementT *bigger;
+
+    stack->limit *= GrowthFactor;
+    bigger = NewArray(stack->limit, stackElementT);
+    memcpy(bigger, stack->store, stack->height * sizeof(stackElementT));
+    FreeBlock(stack->store);
+    stack->store = bigger;
 }

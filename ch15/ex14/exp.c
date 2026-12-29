@@ -2,10 +2,22 @@
  * File: exp.c
  * -----------
  * Chapter 15, exercise 14.
- * This file implements the exp.h interface.  An expression is a
- * tagged union, as in Chapter 14 of the book; the new variant
- * for set expressions holds a dynamic array of pointers to the
- * element expressions.
+ * This file implements the exp.h interface, which is the one of
+ * Chapter 14 of the book with a fourth kind of expression for
+ * sets.  The representation was designed for this repository.
+ *
+ * Every node, whatever its kind, has the same fields; the kind
+ * decides which of them carry information.  The subexpressions
+ * of a node are kept in a dynamic array, so that the two
+ * operands of an operator and the elements of a set (of which
+ * there can be any number) are stored in the same way:
+ *
+ *   kind             number   name   op   parts
+ *   ---------------  ------   ----   --   ------------------
+ *   ConstantType     value    -      -    none
+ *   IdentifierType   -        name   -    none
+ *   CompoundType     -        -      op   left and right operand
+ *   SetType          -        -      -    the elements, in order
  */
 
 #include <stdio.h>
@@ -14,38 +26,27 @@
 #include "exp.h"
 
 /*
- * Constant: InitialSetSize
- * ------------------------
- * This is the initial size of the array of elements of a set
- * expression.  The array doubles when it is full.
- */
-
-#define InitialSetSize 4
-
-/*
  * Type: expressionCDT
  * -------------------
- * This is the concrete type of an expression node.  The field
- * type says which member of the union is in use.
+ * This is the concrete type of an expression node.  The array
+ * parts has room for capacity subexpressions, of which the
+ * first nParts exist; it is NULL in a node that has none.
  */
 
 struct expressionCDT {
-    exptypeT type;
-    union {
-        int constantRep;
-        string identifierRep;
-        struct {
-            char op;
-            expressionADT lhs;
-            expressionADT rhs;
-        } compoundRep;
-        struct {
-            expressionADT *elements;
-            int nElements;
-            int size;
-        } setRep;
-    } value;
+    exptypeT kind;
+    int number;
+    string name;
+    char op;
+    expressionADT *parts;
+    int nParts, capacity;
 };
+
+/* Private function prototypes */
+
+static expressionADT NewNode(exptypeT kind);
+static void AppendPart(expressionADT exp, expressionADT part);
+static void Require(expressionADT exp, exptypeT kind, string caller);
 
 /* Exported entries */
 
@@ -53,9 +54,8 @@ expressionADT NewIntegerExp(int n)
 {
     expressionADT exp;
 
-    exp = New(expressionADT);
-    exp->type = ConstantType;
-    exp->value.constantRep = n;
+    exp = NewNode(ConstantType);
+    exp->number = n;
     return (exp);
 }
 
@@ -63,9 +63,8 @@ expressionADT NewIdentifierExp(string id)
 {
     expressionADT exp;
 
-    exp = New(expressionADT);
-    exp->type = IdentifierType;
-    exp->value.identifierRep = CopyString(id);
+    exp = NewNode(IdentifierType);
+    exp->name = CopyString(id);
     return (exp);
 }
 
@@ -73,92 +72,142 @@ expressionADT NewCompoundExp(char op, expressionADT lhs, expressionADT rhs)
 {
     expressionADT exp;
 
-    exp = New(expressionADT);
-    exp->type = CompoundType;
-    exp->value.compoundRep.op = op;
-    exp->value.compoundRep.lhs = lhs;
-    exp->value.compoundRep.rhs = rhs;
+    exp = NewNode(CompoundType);
+    exp->op = op;
+    AppendPart(exp, lhs);
+    AppendPart(exp, rhs);
     return (exp);
 }
 
 expressionADT NewSetExp(void)
 {
-    expressionADT exp;
-
-    exp = New(expressionADT);
-    exp->type = SetType;
-    exp->value.setRep.elements = NewArray(InitialSetSize, expressionADT);
-    exp->value.setRep.nElements = 0;
-    exp->value.setRep.size = InitialSetSize;
-    return (exp);
+    return (NewNode(SetType));
 }
 
 void AddSetExpElement(expressionADT exp, expressionADT element)
 {
-    expressionADT *array;
-    int i, n;
-
-    if (exp->type != SetType) Error("Set expression required");
-    n = exp->value.setRep.nElements;
-    if (n == exp->value.setRep.size) {
-        array = NewArray(2 * n, expressionADT);
-        for (i = 0; i < n; i++) {
-            array[i] = exp->value.setRep.elements[i];
-        }
-        FreeBlock(exp->value.setRep.elements);
-        exp->value.setRep.elements = array;
-        exp->value.setRep.size = 2 * n;
-    }
-    exp->value.setRep.elements[n] = element;
-    exp->value.setRep.nElements = n + 1;
+    Require(exp, SetType, "AddSetExpElement");
+    AppendPart(exp, element);
 }
 
 exptypeT ExpType(expressionADT exp)
 {
-    return (exp->type);
+    return (exp->kind);
 }
 
 int ExpInteger(expressionADT exp)
 {
-    if (exp->type != ConstantType) Error("Integer expression required");
-    return (exp->value.constantRep);
+    Require(exp, ConstantType, "ExpInteger");
+    return (exp->number);
 }
 
 string ExpIdentifier(expressionADT exp)
 {
-    if (exp->type != IdentifierType) Error("Identifier expression required");
-    return (exp->value.identifierRep);
+    Require(exp, IdentifierType, "ExpIdentifier");
+    return (exp->name);
 }
 
 char ExpOperator(expressionADT exp)
 {
-    if (exp->type != CompoundType) Error("Compound expression required");
-    return (exp->value.compoundRep.op);
+    Require(exp, CompoundType, "ExpOperator");
+    return (exp->op);
 }
 
 expressionADT ExpLHS(expressionADT exp)
 {
-    if (exp->type != CompoundType) Error("Compound expression required");
-    return (exp->value.compoundRep.lhs);
+    Require(exp, CompoundType, "ExpLHS");
+    return (exp->parts[0]);
 }
 
 expressionADT ExpRHS(expressionADT exp)
 {
-    if (exp->type != CompoundType) Error("Compound expression required");
-    return (exp->value.compoundRep.rhs);
+    Require(exp, CompoundType, "ExpRHS");
+    return (exp->parts[1]);
 }
 
 int ExpNElements(expressionADT exp)
 {
-    if (exp->type != SetType) Error("Set expression required");
-    return (exp->value.setRep.nElements);
+    Require(exp, SetType, "ExpNElements");
+    return (exp->nParts);
 }
 
 expressionADT ExpElement(expressionADT exp, int i)
 {
-    if (exp->type != SetType) Error("Set expression required");
-    if (i < 0 || i >= exp->value.setRep.nElements) {
-        Error("ExpElement: Index is out of range");
+    Require(exp, SetType, "ExpElement");
+    if (i < 0 || i >= exp->nParts) {
+        Error("ExpElement: The set expression has no element %d", i);
     }
-    return (exp->value.setRep.elements[i]);
+    return (exp->parts[i]);
+}
+
+/* Private functions */
+
+/*
+ * Function: NewNode
+ * Usage: exp = NewNode(kind);
+ * ---------------------------
+ * This function allocates a node of the given kind in which no
+ * field carries information yet.
+ */
+
+static expressionADT NewNode(exptypeT kind)
+{
+    expressionADT exp;
+
+    exp = New(expressionADT);
+    exp->kind = kind;
+    exp->number = 0;
+    exp->name = NULL;
+    exp->op = '\0';
+    exp->parts = NULL;
+    exp->nParts = exp->capacity = 0;
+    return (exp);
+}
+
+/*
+ * Function: AppendPart
+ * Usage: AppendPart(exp, part);
+ * -----------------------------
+ * This function adds a subexpression after those the node
+ * already has.  When the array is full, it is replaced by one
+ * that is twice as long (the first array has room for two
+ * subexpressions, which is all that an operator needs).
+ */
+
+static void AppendPart(expressionADT exp, expressionADT part)
+{
+    expressionADT *longer;
+    int i;
+
+    if (exp->nParts == exp->capacity) {
+        exp->capacity = (exp->capacity == 0) ? 2 : 2 * exp->capacity;
+        longer = NewArray(exp->capacity, expressionADT);
+        for (i = 0; i < exp->nParts; i++) {
+            longer[i] = exp->parts[i];
+        }
+        if (exp->parts != NULL) FreeBlock(exp->parts);
+        exp->parts = longer;
+    }
+    exp->parts[exp->nParts++] = part;
+}
+
+/*
+ * Function: Require
+ * Usage: Require(exp, CompoundType, "ExpOperator");
+ * -------------------------------------------------
+ * This function reports an error, in the name of the exported
+ * function caller, if the node is not of the kind that the
+ * function is defined for.
+ */
+
+static void Require(expressionADT exp, exptypeT kind, string caller)
+{
+    static string kindNames[] = {
+        "an integer constant", "an identifier",
+        "an expression with an operator", "a set expression"
+    };
+
+    if (exp->kind != kind) {
+        Error("%s: The argument is not %s", caller, kindNames[kind]);
+    }
 }

@@ -2,11 +2,14 @@
  * File: symtab.c
  * --------------
  * Chapter 11, exercise 6.  Hash table implementation of the
- * symtab.h interface (buckets with chains, as in Chapter 11 of the
- * book) in which the array of buckets is allocated dynamically and
- * grows with the table.  Enter keeps the number of entries; when
- * adding a key would push the load factor (entries / buckets) above
- * RehashThreshold, the table is rehashed into a larger array.
+ * symtab.h interface: an array of buckets, each a singly linked
+ * chain of the entries whose keys have the same hash code (the
+ * strategy and the hash arithmetic of Chapter 11 of the book; the
+ * code was written for this repository).  Here the array of
+ * buckets is allocated dynamically and grows with the table.
+ * Enter keeps the number of entries; when adding a key would push
+ * the load factor (entries / buckets) above RehashThreshold, the
+ * table is rehashed into a larger array.
  */
 
 #include <stdio.h>
@@ -20,43 +23,49 @@
  * ---------
  * InitialBuckets  -- Number of buckets of a new table (a prime)
  * RehashThreshold -- Largest load factor allowed before rehashing
- * Multiplier      -- Multiplier of the linear congruence used by Hash
+ * HashMultiplier  -- Factor applied to the running hash code before
+ *                    each character of the key is added to it
  */
 
 #define InitialBuckets 11
 #define RehashThreshold 2.0
-#define Multiplier -1664117991L
+#define HashMultiplier -1664117991L
 
 /*
- * Type: cellT
- * -----------
- * One entry of a bucket chain.
+ * Type: entryT
+ * ------------
+ * One key with its value, and the entry that follows it in the
+ * same chain (NULL for the last one).
  */
 
-typedef struct cellT {
-    string key;
-    void *value;
-    struct cellT *link;
-} cellT;
+typedef struct entryT {
+    struct entryT *next;
+    string name;
+    void *datum;
+} entryT;
 
 /*
  * Type: symtabCDT
  * ---------------
- * The concrete table: a dynamic array of nBuckets chain heads and
- * the number of entries stored in the chains.
+ * chains is a dynamic array of nChains pointers; chains[h] is the
+ * first entry of the chain for hash code h.  A new key always goes
+ * to the front of its chain.  nEntries is the number of entries in
+ * all the chains together.
  */
 
 struct symtabCDT {
-    cellT **buckets;
-    int nBuckets;
+    entryT **chains;
+    int nChains;
     int nEntries;
 };
 
 /* Private function prototypes */
 
-static cellT *FindCell(cellT *cp, string key);
-static int Hash(string s, int nBuckets);
-static int ChainLength(cellT *cp);
+static entryT **NewChainArray(int nChains);
+static entryT **ChainFor(symtabADT table, string key);
+static entryT **Locate(entryT **link, string key);
+static unsigned long StringCode(string key);
+static int ChainLength(entryT *ep);
 static void Rehash(symtabADT table);
 static int NextPrime(int n);
 static bool IsPrime(int n);
@@ -66,71 +75,65 @@ static bool IsPrime(int n);
 symtabADT NewSymbolTable(void)
 {
     symtabADT table;
-    int i;
 
     table = New(symtabADT);
-    table->nBuckets = InitialBuckets;
+    table->nChains = InitialBuckets;
     table->nEntries = 0;
-    table->buckets = NewArray(table->nBuckets, cellT *);
-    for (i = 0; i < table->nBuckets; i++) {
-        table->buckets[i] = NULL;
-    }
+    table->chains = NewChainArray(table->nChains);
     return (table);
 }
 
 void FreeSymbolTable(symtabADT table)
 {
-    cellT *cp, *next;
-    int i;
+    entryT **head, *ep;
 
-    for (i = 0; i < table->nBuckets; i++) {
-        for (cp = table->buckets[i]; cp != NULL; cp = next) {
-            next = cp->link;
-            FreeBlock(cp->key);
-            FreeBlock(cp);
+    for (head = table->chains; head < table->chains + table->nChains; head++) {
+        while ((ep = *head) != NULL) {
+            *head = ep->next;
+            FreeBlock(ep->name);
+            FreeBlock(ep);
         }
     }
-    FreeBlock(table->buckets);
+    FreeBlock(table->chains);
     FreeBlock(table);
 }
 
 void Enter(symtabADT table, string key, void *value)
 {
-    int bucket;
-    cellT *cp;
+    entryT **head, *ep;
 
-    bucket = Hash(key, table->nBuckets);
-    cp = FindCell(table->buckets[bucket], key);
-    if (cp == NULL) {
-        if (table->nEntries + 1 > RehashThreshold * table->nBuckets) {
+    head = ChainFor(table, key);
+    ep = *Locate(head, key);
+    if (ep == NULL) {
+        if (table->nEntries + 1 > RehashThreshold * table->nChains) {
             Rehash(table);
-            bucket = Hash(key, table->nBuckets);
+            head = ChainFor(table, key);
         }
         table->nEntries++;
-        cp = New(cellT *);
-        cp->key = CopyString(key);
-        cp->link = table->buckets[bucket];
-        table->buckets[bucket] = cp;
+        ep = New(entryT *);
+        ep->name = CopyString(key);
+        ep->next = *head;
+        *head = ep;
     }
-    cp->value = value;
+    ep->datum = value;
 }
 
 void *Lookup(symtabADT table, string key)
 {
-    cellT *cp;
+    entryT *ep;
 
-    cp = FindCell(table->buckets[Hash(key, table->nBuckets)], key);
-    return ((cp == NULL) ? UNDEFINED : cp->value);
+    ep = *Locate(ChainFor(table, key), key);
+    if (ep != NULL) return (ep->datum);
+    return (UNDEFINED);
 }
 
 void MapSymbolTable(symtabFnT fn, symtabADT table, void *clientData)
 {
-    cellT *cp;
-    int i;
+    entryT **head, *ep;
 
-    for (i = 0; i < table->nBuckets; i++) {
-        for (cp = table->buckets[i]; cp != NULL; cp = cp->link) {
-            fn(cp->key, cp->value, clientData);
+    for (head = table->chains; head < table->chains + table->nChains; head++) {
+        for (ep = *head; ep != NULL; ep = ep->next) {
+            fn(ep->name, ep->datum, clientData);
         }
     }
 }
@@ -142,22 +145,22 @@ void DisplayHashTableStatistics(symtabADT table)
 
     total = 0;
     min = max = -1;
-    for (i = 0; i < table->nBuckets; i++) {
-        len = ChainLength(table->buckets[i]);
+    for (i = 0; i < table->nChains; i++) {
+        len = ChainLength(table->chains[i]);
         total += len;
         if (min == -1 || len < min) min = len;
         if (len > max) max = len;
     }
-    mean = (double) total / table->nBuckets;
+    mean = (double) total / table->nChains;
     sum = 0;
-    for (i = 0; i < table->nBuckets; i++) {
-        diff = mean - ChainLength(table->buckets[i]);
+    for (i = 0; i < table->nChains; i++) {
+        diff = mean - ChainLength(table->chains[i]);
         sum += diff * diff;
     }
-    printf("Buckets:            %d\n", table->nBuckets);
+    printf("Buckets:            %d\n", table->nChains);
     printf("Entries:            %d\n", total);
     printf("Mean chain length:  %.3f\n", mean);
-    printf("Standard deviation: %.3f\n", sqrt(sum / table->nBuckets));
+    printf("Standard deviation: %.3f\n", sqrt(sum / table->nChains));
     printf("Shortest chain:     %d\n", min);
     printf("Longest chain:      %d\n", max);
 }
@@ -165,56 +168,97 @@ void DisplayHashTableStatistics(symtabADT table)
 /* Private functions */
 
 /*
- * Function: FindCell
- * Usage: cp = FindCell(cp, key);
- * ------------------------------
- * Walks down the chain that starts at cp and returns the first cell
- * whose key equals key, or NULL if the chain has no such cell.
+ * Function: NewChainArray
+ * Usage: chains = NewChainArray(nChains);
+ * ---------------------------------------
+ * Allocates an array of nChains empty chains.
  */
 
-static cellT *FindCell(cellT *cp, string key)
+static entryT **NewChainArray(int nChains)
 {
-    while (cp != NULL && !StringEqual(cp->key, key)) {
-        cp = cp->link;
+    entryT **chains;
+    int i;
+
+    chains = NewArray(nChains, entryT *);
+    for (i = 0; i < nChains; i++) {
+        chains[i] = NULL;
     }
-    return (cp);
+    return (chains);
 }
 
 /*
- * Function: Hash
- * Usage: bucket = Hash(key, nBuckets);
- * ------------------------------------
- * Converts a key into a bucket number between 0 and nBuckets - 1
- * by a linear congruence over the characters of the key.
+ * Function: ChainFor
+ * Usage: head = ChainFor(table, key);
+ * -----------------------------------
+ * Returns the address of the element of table->chains that heads
+ * the chain in which key belongs, given the present number of
+ * chains.
  */
 
-static int Hash(string s, int nBuckets)
+static entryT **ChainFor(symtabADT table, string key)
 {
-    unsigned long hashcode;
-    int i;
+    return (&table->chains[StringCode(key) % table->nChains]);
+}
 
-    hashcode = 0;
-    for (i = 0; s[i] != '\0'; i++) {
-        hashcode = hashcode * Multiplier + s[i];
+/*
+ * Function: Locate
+ * Usage: link = Locate(head, key);
+ * --------------------------------
+ * Follows a chain, starting from the pointer variable at address
+ * link, and returns the address of the pointer that leads to the
+ * first entry whose key is key.  If the chain has no such entry
+ * the result is the address of the NULL pointer that ends the
+ * chain, so that *Locate(...) is NULL exactly when the key is
+ * absent.
+ */
+
+static entryT **Locate(entryT **link, string key)
+{
+    for (; *link != NULL; link = &(*link)->next) {
+        if (StringEqual((*link)->name, key)) break;
     }
-    return (hashcode % nBuckets);
+    return (link);
+}
+
+/*
+ * Function: StringCode
+ * Usage: code = StringCode(key);
+ * ------------------------------
+ * Reduces the characters of key to a single unsigned number, the
+ * hash code, by the linear congruence method: for each character,
+ * the code is multiplied by HashMultiplier and the character is
+ * added to it, letting the arithmetic overflow.  The caller turns
+ * the code into a chain number by taking the remainder of the
+ * division by the number of chains.
+ */
+
+static unsigned long StringCode(string key)
+{
+    unsigned long code;
+    char *p;
+
+    code = 0;
+    for (p = key; *p != '\0'; p++) {
+        code = code * HashMultiplier + *p;
+    }
+    return (code);
 }
 
 /*
  * Function: ChainLength
- * Usage: len = ChainLength(cp);
+ * Usage: len = ChainLength(ep);
  * -----------------------------
- * Returns the number of cells in the chain that starts at cp.
+ * Returns the number of entries in the chain that starts at ep.
  */
 
-static int ChainLength(cellT *cp)
+static int ChainLength(entryT *ep)
 {
     int len;
 
     len = 0;
-    while (cp != NULL) {
+    while (ep != NULL) {
         len++;
-        cp = cp->link;
+        ep = ep->next;
     }
     return (len);
 }
@@ -224,31 +268,28 @@ static int ChainLength(cellT *cp)
  * Usage: Rehash(table);
  * ---------------------
  * Replaces the array of buckets with one that is a little more than
- * twice as large and moves every cell into the chain selected by
- * its new hash code.  The cells themselves are reused.
+ * twice as large and moves every entry into the chain selected by
+ * its hash code and the new size.  The entries themselves are reused.
  */
 
 static void Rehash(symtabADT table)
 {
-    cellT **oldBuckets, *cp, *next;
-    int oldNBuckets, i, bucket;
+    entryT **oldChains, **head, *ep, *next;
+    int oldNChains, i;
 
-    oldBuckets = table->buckets;
-    oldNBuckets = table->nBuckets;
-    table->nBuckets = NextPrime(2 * oldNBuckets);
-    table->buckets = NewArray(table->nBuckets, cellT *);
-    for (i = 0; i < table->nBuckets; i++) {
-        table->buckets[i] = NULL;
-    }
-    for (i = 0; i < oldNBuckets; i++) {
-        for (cp = oldBuckets[i]; cp != NULL; cp = next) {
-            next = cp->link;
-            bucket = Hash(cp->key, table->nBuckets);
-            cp->link = table->buckets[bucket];
-            table->buckets[bucket] = cp;
+    oldChains = table->chains;
+    oldNChains = table->nChains;
+    table->nChains = NextPrime(2 * oldNChains);
+    table->chains = NewChainArray(table->nChains);
+    for (i = 0; i < oldNChains; i++) {
+        for (ep = oldChains[i]; ep != NULL; ep = next) {
+            next = ep->next;
+            head = ChainFor(table, ep->name);
+            ep->next = *head;
+            *head = ep;
         }
     }
-    FreeBlock(oldBuckets);
+    FreeBlock(oldChains);
 }
 
 /*

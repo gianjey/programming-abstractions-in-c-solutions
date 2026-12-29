@@ -2,8 +2,8 @@
  * File: Queue.java
  * ----------------
  * Chapter 17, exercise 7.  This class implements a queue as a
- * subclass of Vector, in the same way that the simplified Stack
- * class of the chapter does for stacks.  The front of the queue
+ * subclass of Vector, as the exercise asks, on the model of the
+ * simplified Stack class of the chapter.  The front of the queue
  * is element 0 of the vector and the end of the queue is its
  * last element, so enqueue adds at the end and dequeue removes
  * from the front.  Everything else -- size, isEmpty, elements
@@ -15,6 +15,7 @@
  * Queue<Object> behaves exactly like the queue of the book.
  */
 
+import java.util.NoSuchElementException;
 import java.util.Vector;
 
 public class Queue<E> extends Vector<E>
@@ -32,31 +33,30 @@ public class Queue<E> extends Vector<E>
 
     /*
      * Public method: enqueue
-     * Usage: queue.enqueue(obj);
-     * --------------------------
-     * Adds obj at the end of the queue.
+     * Usage: queue.enqueue(item);
+     * ---------------------------
+     * Adds item at the end of the queue.
      */
 
-    public void enqueue(E obj)
+    public void enqueue(E item)
     {
-        addElement(obj);
+        insertElementAt(item, size());
     }
 
     /*
      * Public method: dequeue
-     * Usage: obj = queue.dequeue();
-     * -----------------------------
+     * Usage: item = queue.dequeue();
+     * ------------------------------
      * Removes the element at the front of the queue and returns
      * it.  Calling dequeue on an empty queue is an error, which
-     * firstElement reports by throwing NoSuchElementException.
+     * is reported by throwing NoSuchElementException.
      */
 
     public E dequeue()
     {
-        E obj;
-
-        obj = firstElement();
-        removeElementAt(0);
-        return (obj);
+        if (isEmpty()) {
+            throw new NoSuchElementException();
+        }
+        return (remove(0));
     }
 }

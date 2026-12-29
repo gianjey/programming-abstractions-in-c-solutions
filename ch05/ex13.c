@@ -18,15 +18,19 @@
 /*
  * Constants
  * ---------
- * Pi            -- The mathematical constant pi
- * TrunkLength   -- Length of the trunk in inches
- * ShrinkFactor  -- Ratio between a branch and the one it grows from
- * BranchAngle   -- Angle in degrees by which each new branch veers
- * SureLength    -- Branches at least this long always split
- * MinLength     -- Branches shorter than this never split
+ * HalfTurnDegrees  -- Half a revolution measured in degrees
+ * HalfTurnRadians  -- The same angle in radians (ten decimals)
+ * TrunkLength      -- Length of the trunk in inches
+ * ShrinkFactor     -- Ratio between a branch and the one it
+ *                     grows from
+ * BranchAngle      -- Angle in degrees by which each new branch
+ *                     veers
+ * SureLength       -- Branches at least this long always split
+ * MinLength        -- Branches shorter than this never split
  */
 
-#define Pi 3.1415926535
+#define HalfTurnDegrees 180
+#define HalfTurnRadians 3.1415926535
 #define TrunkLength  1.6
 #define ShrinkFactor 0.75
 #define BranchAngle  20.0
@@ -37,7 +41,7 @@
 
 static void DrawTree(double length, double theta);
 static double BranchProbability(double length);
-static void DrawPolarLine(double r, double theta);
+static void DrawSegment(double distance, double heading);
 
 /* Main program */
 
@@ -67,7 +71,7 @@ static void DrawTree(double length, double theta)
 {
     double x, y;
 
-    DrawPolarLine(length, theta);
+    DrawSegment(length, theta);
     if (RandomChance(BranchProbability(length))) {
         x = GetCurrentX();
         y = GetCurrentY();
@@ -97,19 +101,23 @@ static double BranchProbability(double length)
 }
 
 /*
- * Function: DrawPolarLine
- * Usage: DrawPolarLine(r, theta);
- * -------------------------------
- * This function draws a line of length r in the direction given
- * by the angle theta, measured in degrees counterclockwise from
- * the +x axis.  It has the same effect as the function of the
- * same name in the chapter.
+ * Function: DrawSegment
+ * Usage: DrawSegment(distance, heading);
+ * --------------------------------------
+ * This function moves the pen distance inches along the given
+ * heading and leaves a straight line behind it.  The heading is
+ * an angle in degrees: 0 points to the right and positive angles
+ * turn counterclockwise.  The graphics library draws lines from
+ * horizontal and vertical displacements, which are the adjacent
+ * and opposite sides of the right triangle whose hypotenuse is
+ * the segment; the trigonometric functions need the angle as a
+ * fraction of a half turn expressed in radians.
  */
 
-static void DrawPolarLine(double r, double theta)
+static void DrawSegment(double distance, double heading)
 {
-    double radians;
+    double angle;
 
-    radians = theta / 180 * Pi;
-    DrawLine(r * cos(radians), r * sin(radians));
+    angle = heading / HalfTurnDegrees * HalfTurnRadians;
+    DrawLine(distance * cos(angle), distance * sin(angle));
 }

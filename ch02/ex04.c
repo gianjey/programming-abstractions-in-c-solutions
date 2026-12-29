@@ -19,7 +19,7 @@
 /* Private function prototypes */
 
 static bool IsSorted(int array[], int n);
-static int GetIntegerArray(int array[], int max, int sentinel);
+static int ReadIntegerList(int array[], int max, int sentinel);
 
 /* Main program */
 
@@ -30,7 +30,7 @@ int main(void)
 
     printf("Enter the elements of the array, one per line.\n");
     printf("Use %d to signal the end of the list.\n", Sentinel);
-    n = GetIntegerArray(list, MaxElements, Sentinel);
+    n = ReadIntegerList(list, MaxElements, Sentinel);
     if (IsSorted(list, n)) {
         printf("The array is sorted.\n");
     } else {
@@ -60,25 +60,26 @@ static bool IsSorted(int array[], int n)
 }
 
 /*
- * Function: GetIntegerArray
- * Usage: n = GetIntegerArray(array, max, sentinel);
+ * Function: ReadIntegerList
+ * Usage: n = ReadIntegerList(array, max, sentinel);
  * -------------------------------------------------
- * Reads integers into the array until the sentinel appears and
- * returns the number of values stored.  It is an error to enter
- * more than max values.
+ * Stores in array the integers typed by the user, each one asked
+ * for with a " ? " prompt, and stops at the first value equal to
+ * sentinel, which is not stored.  The result is the number of
+ * values stored.  A list longer than max values is an error.
  */
 
-static int GetIntegerArray(int array[], int max, int sentinel)
+static int ReadIntegerList(int array[], int max, int sentinel)
 {
-    int n, value;
+    int count, item;
 
-    n = 0;
-    while (TRUE) {
+    for (count = 0; ; count++) {
         printf(" ? ");
-        value = GetInteger();
-        if (value == sentinel) break;
-        if (n == max) Error("Too many input items for array");
-        array[n++] = value;
+        item = GetInteger();
+        if (item == sentinel) return (count);
+        if (count >= max) {
+            Error("The list cannot hold more than %d values", max);
+        }
+        array[count] = item;
     }
-    return (n);
 }

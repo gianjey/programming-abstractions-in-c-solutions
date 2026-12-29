@@ -1,11 +1,25 @@
 /*
  * File: iterator.c
  * ----------------
- * This file implements both the iterator.h and the itertype.h
- * interfaces.  The design is the one described in section 15.4
- * of the book: NewIterator does all the work by building a
- * linked list that holds a copy of every element, and
- * StepIterator hands the copies out one at a time.
+ * This file implements the two interfaces iterator.h (for the
+ * programs that step through a collection) and itertype.h (for
+ * the packages that define a collection type).  The interfaces
+ * are those of section 15.4 of the book; the implementation was
+ * written for this repository and does not use a linked list.
+ *
+ * An iterator is a snapshot of the elements of a collection.
+ * The elements are copied, one after the other, into a single
+ * block of bytes that grows when it is full; since all the
+ * elements of an iterator have the same size, element number i
+ * begins i * width bytes from the start of the block.
+ * StepIterator hands the copies out from the front, and only
+ * has to remember how many it has already delivered.
+ *
+ * When the iterator has a comparison function, the block is
+ * kept in increasing order at all times: a new element is
+ * placed, by binary search, after every element that is not
+ * greater than it, and the elements that follow are shifted up
+ * to make room.
  */
 
 #include <stdio.h>
@@ -16,75 +30,76 @@
 #include "itertype.h"
 
 /*
- * Constant: IteratorPassword
- * --------------------------
- * This unlikely bit pattern marks the header of a value on
- * which iteration has been enabled.
+ * Constant: CollectionMark
+ * ------------------------
+ * EnableIteration writes this value in the header of a
+ * collection, and NewIterator refuses any argument that does
+ * not carry it.  The value has no meaning; it only has to be
+ * unlikely to turn up by accident.
  */
 
-#define IteratorPassword 3141592653UL
+#define CollectionMark 0x5E7C0DE5UL
 
 /*
- * Types: cellT, iteratorCDT
- * -------------------------
- * A cell of the list has only its link as a declared field,
- * because the size of an element is known only at run time; the
- * element is stored in the bytes that follow the link, which are
- * allocated together with the cell.  The iterator remembers the
- * last cell as well as the first, so that an element that
- * belongs at the end can be added without walking the list.
+ * Constant: FirstCapacity
+ * -----------------------
+ * This is the number of elements for which room is made when
+ * the first element is added.  The capacity doubles afterwards.
  */
 
-typedef struct cellT {
-    struct cellT *link;
-} cellT;
+#define FirstCapacity 16
+
+/*
+ * Type: iteratorCDT
+ * -----------------
+ * This is the concrete type of an iterator.
+ *
+ *   store    -- the block with the copies (NULL until needed)
+ *   width    -- size of one element in bytes
+ *   count    -- number of elements stored
+ *   capacity -- number of elements the block has room for
+ *   next     -- index of the element StepIterator returns next
+ *   order    -- comparison function, or UnsortedFn
+ */
 
 struct iteratorCDT {
-    int elementSize;
-    cmpFnT cmpFn;
-    cellT *head, *tail;
+    char *store;
+    int width;
+    int count, capacity;
+    int next;
+    cmpFnT order;
 };
 
 /* Private function prototypes */
 
-static void *CellData(cellT *cp);
+static char *Slot(iteratorADT iterator, int index);
+static void MakeRoom(iteratorADT iterator);
+static int PlaceFor(iteratorADT iterator, void *ep);
 
 /* Part 1 -- the iterator.h interface */
 
 iteratorADT NewIterator(void *collection)
 {
-    iteratorHeaderT *hp;
+    iteratorHeaderT *header;
 
-    hp = collection;
-    if (hp == NULL || hp->password != IteratorPassword) {
-        Error("NewIterator: Iteration is not defined for this type");
+    header = collection;
+    if (header == NULL || header->password != CollectionMark) {
+        Error("NewIterator: The argument is not a collection type");
     }
-    return (hp->newFn(collection));
+    return (header->newFn(collection));
 }
 
 bool StepIterator(iteratorADT iterator, void *ep)
 {
-    cellT *cp;
-
-    cp = iterator->head;
-    if (cp == NULL) {
-        iterator->tail = NULL;
-        return (FALSE);
-    }
-    memcpy(ep, CellData(cp), iterator->elementSize);
-    iterator->head = cp->link;
-    FreeBlock(cp);
+    if (iterator->next >= iterator->count) return (FALSE);
+    memcpy(ep, Slot(iterator, iterator->next), iterator->width);
+    iterator->next++;
     return (TRUE);
 }
 
 void FreeIterator(iteratorADT iterator)
 {
-    cellT *cp;
-
-    while ((cp = iterator->head) != NULL) {
-        iterator->head = cp->link;
-        FreeBlock(cp);
-    }
+    if (iterator->store != NULL) FreeBlock(iterator->store);
     FreeBlock(iterator);
 }
 
@@ -92,11 +107,11 @@ void FreeIterator(iteratorADT iterator)
 
 void EnableIteration(void *collection, newIteratorFnT newFn)
 {
-    iteratorHeaderT *hp;
+    iteratorHeaderT *header;
 
-    hp = collection;
-    hp->password = IteratorPassword;
-    hp->newFn = newFn;
+    header = collection;
+    header->newFn = newFn;
+    header->password = CollectionMark;
 }
 
 iteratorADT NewIteratorList(int size, cmpFnT cmpFn)
@@ -104,58 +119,102 @@ iteratorADT NewIteratorList(int size, cmpFnT cmpFn)
     iteratorADT iterator;
 
     iterator = New(iteratorADT);
-    iterator->elementSize = size;
-    iterator->cmpFn = cmpFn;
-    iterator->head = iterator->tail = NULL;
+    iterator->store = NULL;
+    iterator->width = size;
+    iterator->count = iterator->capacity = 0;
+    iterator->next = 0;
+    iterator->order = cmpFn;
     return (iterator);
 }
 
-/*
- * Implementation notes: AddToIteratorList
- * ---------------------------------------
- * The new element goes at the end of the list when the list is
- * unsorted or when the element is not smaller than the current
- * last one; this test makes the insertion of elements that
- * arrive already sorted a constant-time operation.  Otherwise
- * the function looks for the first cell that holds a larger
- * element and inserts the new cell before it.
- */
-
 void AddToIteratorList(iteratorADT iterator, void *ep)
 {
-    cellT *np, **pp;
+    int place, moved;
 
-    np = GetBlock(sizeof (cellT) + iterator->elementSize);
-    memcpy(CellData(np), ep, iterator->elementSize);
-    if (iterator->head == NULL) {
-        np->link = NULL;
-        iterator->head = iterator->tail = np;
-    } else if (iterator->cmpFn == UnsortedFn
-               || iterator->cmpFn(ep, CellData(iterator->tail)) >= 0) {
-        np->link = NULL;
-        iterator->tail->link = np;
-        iterator->tail = np;
-    } else {
-        pp = &iterator->head;
-        while (iterator->cmpFn(ep, CellData(*pp)) >= 0) {
-            pp = &(*pp)->link;
-        }
-        np->link = *pp;
-        *pp = np;
+    if (iterator->count == iterator->capacity) MakeRoom(iterator);
+    place = PlaceFor(iterator, ep);
+    moved = iterator->count - place;
+    if (moved > 0) {
+        memmove(Slot(iterator, place + 1), Slot(iterator, place),
+                (size_t) moved * iterator->width);
     }
+    memcpy(Slot(iterator, place), ep, iterator->width);
+    iterator->count++;
 }
 
 /* Private functions */
 
 /*
- * Function: CellData
- * Usage: dp = CellData(cp);
- * -------------------------
- * This function returns the address of the element stored in a
- * cell, which is the first byte after the link field.
+ * Function: Slot
+ * Usage: address = Slot(iterator, index);
+ * ---------------------------------------
+ * This function returns the address of the element with the
+ * given index inside the block of the iterator.
  */
 
-static void *CellData(cellT *cp)
+static char *Slot(iteratorADT iterator, int index)
 {
-    return ((char *) cp + sizeof (cellT));
+    return (iterator->store + (size_t) index * iterator->width);
+}
+
+/*
+ * Function: MakeRoom
+ * Usage: MakeRoom(iterator);
+ * --------------------------
+ * This function replaces the block of the iterator with a
+ * larger one, to which the elements are moved.
+ */
+
+static void MakeRoom(iteratorADT iterator)
+{
+    char *larger;
+    int capacity;
+
+    capacity = (iterator->capacity == 0) ? FirstCapacity
+                                         : 2 * iterator->capacity;
+    larger = GetBlock((size_t) capacity * iterator->width);
+    if (iterator->store != NULL) {
+        memcpy(larger, iterator->store,
+               (size_t) iterator->count * iterator->width);
+        FreeBlock(iterator->store);
+    }
+    iterator->store = larger;
+    iterator->capacity = capacity;
+}
+
+/*
+ * Function: PlaceFor
+ * Usage: index = PlaceFor(iterator, ep);
+ * --------------------------------------
+ * This function returns the index at which the element stored
+ * at address ep must be inserted.  The answer is the end of the
+ * block if the iterator is not sorted, and also if the element
+ * is not smaller than the last one; the second test costs one
+ * comparison and settles the matter at once for a collection
+ * that supplies its elements in increasing order.  In the
+ * remaining case a binary search finds the first element that
+ * is greater than the new one.  An element therefore always
+ * goes after the elements equal to it, which keeps equal
+ * elements in the order in which they were added.  The elements
+ * that StepIterator has already delivered are left alone.
+ */
+
+static int PlaceFor(iteratorADT iterator, void *ep)
+{
+    int low, high, middle;
+
+    low = iterator->next;
+    high = iterator->count;
+    if (iterator->order == UnsortedFn || low == high) return (high);
+    if (iterator->order(ep, Slot(iterator, high - 1)) >= 0) return (high);
+    high--;
+    while (low < high) {
+        middle = low + (high - low) / 2;
+        if (iterator->order(ep, Slot(iterator, middle)) < 0) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    return (low);
 }

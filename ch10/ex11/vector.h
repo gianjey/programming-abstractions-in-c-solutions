@@ -35,7 +35,7 @@ typedef struct vectorCDT *vectorADT;
  * Function: NewVector
  * Usage: vec = NewVector();
  * -------------------------
- * Allocates and returns an empty vector.
+ * Creates a vector that holds no elements yet.
  */
 
 vectorADT NewVector(void);
@@ -54,7 +54,7 @@ void FreeVector(vectorADT vec);
  * Function: VectorLength
  * Usage: n = VectorLength(vec);
  * -----------------------------
- * Returns the number of elements in the vector.
+ * Tells how many elements are in the vector at the moment.
  */
 
 int VectorLength(vectorADT vec);

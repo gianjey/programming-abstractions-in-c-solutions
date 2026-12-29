@@ -7,11 +7,19 @@
  * is organized like the tic-tac-toe program of Figure 6-6 in the
  * book: the main program and the functions FindBestMove and
  * EvaluatePosition know nothing about nim and work in terms of
- * the types stateT and moveT; they follow the general minimax
- * code of that figure.  Everything specific to nim is in the
- * definitions of those two types and in the functions listed
+ * the types stateT and moveT.  Everything specific to nim is in
+ * the definitions of those two types and in the functions listed
  * under "Game-specific functions", whose names and prototypes are
  * the ones the general code expects.
+ *
+ * The exercise says to leave the three general functions as they
+ * are printed in the book.  The book's listing is not reproduced
+ * in this repository: the three functions here have the same
+ * names, parameters and results and call the game-specific
+ * functions in the same way, so that they could be exchanged with
+ * the book's without touching the rest, but their code was
+ * written for this solution (main delegates the choice of the
+ * move to a helper, NextMove).
  */
 
 #include <stdio.h>
@@ -98,6 +106,7 @@ typedef struct {
 /* Private function prototypes */
 
 static moveT FindBestMove(stateT state, int depth, int *pRating);
+static moveT NextMove(stateT state);
 static int EvaluatePosition(stateT state, int depth);
 static stateT NewGame(void);
 static void DisplayGame(stateT state);
@@ -105,6 +114,7 @@ static void DisplayMove(moveT move);
 static void GiveInstructions(void);
 static moveT GetUserMove(stateT state);
 static bool MoveIsLegal(moveT move, stateT state);
+static int LargestTake(stateT state);
 static moveT ChooseComputerMove(stateT state);
 static int GenerateMoveList(stateT state, moveT moveArray[]);
 static void MakeMove(stateT state, moveT move);
@@ -113,95 +123,104 @@ static void AnnounceResult(stateT state);
 static bool GameIsOver(stateT state);
 static int EvaluateStaticPosition(stateT state);
 static playerT WhoseTurn(stateT state);
-static playerT Opponent(playerT player);
+static playerT OtherPlayer(playerT player);
 
 /*
  * Main program
  * ------------
- * The general main program for two-player games: the players
- * move in turn until the game is over.  Nothing here depends on
- * the game being nim.
+ * Game-independent driver: it shows the position and applies the
+ * move of whoever is to play until the game reports that it has
+ * ended.  Nothing here knows that the game is nim.
  */
 
 int main(void)
 {
     stateT state;
-    moveT move;
 
     GiveInstructions();
-    state = NewGame();
-    while (!GameIsOver(state)) {
+    for (state = NewGame(); !GameIsOver(state); ) {
         DisplayGame(state);
-        switch (WhoseTurn(state)) {
-          case Human:
-            move = GetUserMove(state);
-            break;
-          case Computer:
-            move = ChooseComputerMove(state);
-            DisplayMove(move);
-            break;
-        }
-        MakeMove(state, move);
+        MakeMove(state, NextMove(state));
     }
     AnnounceResult(state);
     return (0);
 }
 
 /*
+ * Function: NextMove
+ * Usage: move = NextMove(state);
+ * ------------------------------
+ * Obtains the move of the player whose turn it is: the user is
+ * asked for one, the computer works its own out and announces it.
+ */
+
+static moveT NextMove(stateT state)
+{
+    moveT move;
+
+    if (WhoseTurn(state) == Human) return (GetUserMove(state));
+    move = ChooseComputerMove(state);
+    DisplayMove(move);
+    return (move);
+}
+
+/*
  * Function: FindBestMove
  * Usage: move = FindBestMove(state, depth, pRating);
  * --------------------------------------------------
- * General minimax search.  The function tries every legal move of
- * the player to move, rates the position each one leaves to the
- * opponent, and returns the move that leaves the opponent the
- * position with the lowest rating.  The rating of that move for
- * the player who makes it, which is the negative of the
- * opponent's rating, is stored in *pRating.  The search stops as
- * soon as a move is found that leaves the opponent in a lost
- * position, because no move can do better.  The depth argument
- * counts how many moves ahead of the real position the search is.
+ * Minimax search, independent of the game.  Each legal move is
+ * tried on the state, the position it hands to the opponent is
+ * rated from the opponent's side, and the move is taken back.
+ * The answer is the first move in the list whose reply rating is
+ * the lowest; *pRating receives that rating with the sign
+ * changed, which is what the move is worth to the player making
+ * it.  Nothing can beat a move that leaves the opponent lost, so
+ * the loop ends there.  depth is the distance, in moves, from the
+ * position actually on the table.
  */
 
 static moveT FindBestMove(stateT state, int depth, int *pRating)
 {
-    moveT moveArray[MaxMoves], move, bestMove;
-    int i, nMoves, rating, minRating;
+    moveT candidates[MaxMoves];
+    int count, k, chosen, reply, lowestReply;
 
-    nMoves = GenerateMoveList(state, moveArray);
-    if (nMoves == 0) Error("No moves available");
-    minRating = WinningPosition + 1;
-    for (i = 0; i < nMoves && minRating != LosingPosition; i++) {
-        move = moveArray[i];
-        MakeMove(state, move);
-        rating = EvaluatePosition(state, depth + 1);
-        if (rating < minRating) {
-            bestMove = move;
-            minRating = rating;
+    count = GenerateMoveList(state, candidates);
+    if (count == 0) Error("FindBestMove: the player to move has no move");
+    chosen = -1;
+    lowestReply = 0;
+    for (k = 0; k < count; k++) {
+        MakeMove(state, candidates[k]);
+        reply = EvaluatePosition(state, depth + 1);
+        RetractMove(state, candidates[k]);
+        if (chosen < 0 || reply < lowestReply) {
+            chosen = k;
+            lowestReply = reply;
         }
-        RetractMove(state, move);
+        if (lowestReply <= LosingPosition) break;
     }
-    *pRating = -minRating;
-    return (bestMove);
+    *pRating = -lowestReply;
+    return (candidates[chosen]);
 }
 
 /*
  * Function: EvaluatePosition
  * Usage: rating = EvaluatePosition(state, depth);
  * -----------------------------------------------
- * Rates a position for the player who is about to move in it.  A
- * finished game, or a position at the depth limit, is rated
- * without looking ahead; any other position is worth what its
- * best move is worth.
+ * Rates a position for the player about to move in it.  While
+ * the game is still open and the depth limit has not been
+ * reached, the position is worth what its best move is worth;
+ * otherwise it is rated as it stands.
  */
 
 static int EvaluatePosition(stateT state, int depth)
 {
     int rating;
 
-    if (GameIsOver(state) || depth >= MaxDepth) {
-        return (EvaluateStaticPosition(state));
+    if (depth < MaxDepth && !GameIsOver(state)) {
+        (void) FindBestMove(state, depth, &rating);
+    } else {
+        rating = EvaluateStaticPosition(state);
     }
-    (void) FindBestMove(state, depth, &rating);
     return (rating);
 }
 
@@ -275,18 +294,15 @@ static void GiveInstructions(void)
 static moveT GetUserMove(stateT state)
 {
     moveT move;
-    int limit;
 
-    while (TRUE) {
+    for (;;) {
         printf("How many would you like? ");
         move = GetInteger();
-        if (MoveIsLegal(move, state)) break;
-        limit = (state->nCoins < MaxTake) ? state->nCoins : MaxTake;
-        printf("That's cheating!  Please choose a number");
-        printf(" between 1 and %d.\n", limit);
+        if (MoveIsLegal(move, state)) return (move);
+        printf("You can't take %d: choose a number from 1 to %d.\n",
+               move, LargestTake(state));
         DisplayGame(state);
     }
-    return (move);
 }
 
 /*
@@ -298,7 +314,21 @@ static moveT GetUserMove(stateT state)
 
 static bool MoveIsLegal(moveT move, stateT state)
 {
-    return (move > 0 && move <= MaxTake && move <= state->nCoins);
+    return (1 <= move && move <= LargestTake(state));
+}
+
+/*
+ * Function: LargestTake
+ * Usage: n = LargestTake(state);
+ * ------------------------------
+ * Returns the largest number of coins the player to move may
+ * take: MaxTake, or the whole pile if it holds fewer coins.
+ */
+
+static int LargestTake(stateT state)
+{
+    if (state->nCoins >= MaxTake) return (MaxTake);
+    return (state->nCoins);
 }
 
 /*
@@ -322,20 +352,20 @@ static moveT ChooseComputerMove(stateT state)
  * Function: GenerateMoveList
  * Usage: n = GenerateMoveList(state, moveArray);
  * ----------------------------------------------
- * Stores the legal moves of the given state in moveArray and
- * returns how many there are.
+ * Stores the legal moves of the given state in moveArray, from
+ * the smallest number of coins to the largest, and returns how
+ * many there are.
  */
 
 static int GenerateMoveList(stateT state, moveT moveArray[])
 {
-    int nMoves;
-    moveT move;
+    int take, largest;
 
-    nMoves = 0;
-    for (move = 1; move <= MaxTake; move++) {
-        if (MoveIsLegal(move, state)) moveArray[nMoves++] = move;
+    largest = LargestTake(state);
+    for (take = 1; take <= largest; take++) {
+        moveArray[take - 1] = take;
     }
-    return (nMoves);
+    return (largest);
 }
 
 /*
@@ -348,7 +378,7 @@ static int GenerateMoveList(stateT state, moveT moveArray[])
 static void MakeMove(stateT state, moveT move)
 {
     state->nCoins -= move;
-    state->whoseTurn = Opponent(state->whoseTurn);
+    state->whoseTurn = OtherPlayer(state->whoseTurn);
 }
 
 /*
@@ -361,7 +391,7 @@ static void MakeMove(stateT state, moveT move)
 static void RetractMove(stateT state, moveT move)
 {
     state->nCoins += move;
-    state->whoseTurn = Opponent(state->whoseTurn);
+    state->whoseTurn = OtherPlayer(state->whoseTurn);
 }
 
 /*
@@ -378,11 +408,11 @@ static void AnnounceResult(stateT state)
     playerT loser;
 
     if (state->nCoins == 0) {
-        loser = Opponent(state->whoseTurn);
+        loser = OtherPlayer(state->whoseTurn);
         if (loser == Human) {
-            printf("You took the last coin.  You lose.\n");
+            printf("That was the last coin, so you lose.\n");
         } else {
-            printf("I took the last coin.  I lose.\n");
+            printf("That was the last coin, so I lose.\n");
         }
     } else {
         loser = state->whoseTurn;
@@ -438,13 +468,13 @@ static playerT WhoseTurn(stateT state)
 }
 
 /*
- * Function: Opponent
- * Usage: opp = Opponent(player);
- * ------------------------------
- * Returns the other player.
+ * Function: OtherPlayer
+ * Usage: other = OtherPlayer(player);
+ * -----------------------------------
+ * Returns the player who is not the given one.
  */
 
-static playerT Opponent(playerT player)
+static playerT OtherPlayer(playerT player)
 {
-    return ((player == Human) ? Computer : Human);
+    return ((playerT) (Human + Computer - player));
 }

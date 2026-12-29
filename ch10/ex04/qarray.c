@@ -3,12 +3,23 @@
  * --------------
  * Chapter 10, exercise 4 (array version).
  *
- * Ring-buffer implementation of the queue.h interface, with
- * the representation the book uses for its array-based queue
- * (head and tail indices in an array of QueueArraySize slots),
- * plus the function ReverseQueue, written on the
+ * Fixed-size circular-array implementation of the queue.h
+ * interface, plus the function ReverseQueue, written on the
  * implementation side: it exchanges elements inside the array
  * and allocates nothing.
+ *
+ * The code was written for this repository and does not use
+ * the head/tail layout of the book's array version.  The two
+ * ends of the queue are marked by cursors that run over twice
+ * the size of the array (0 to 2 * MaxQueueSize - 1) before
+ * they start again from 0.  A cursor designates the slot given
+ * by its remainder modulo MaxQueueSize, and the extra "lap"
+ * information makes the number of elements unambiguous:
+ *
+ *     putAt == takeAt                    the queue is empty
+ *     putAt and takeAt one lap apart     the queue is full
+ *
+ * so the array needs no spare slot.
  *
  * If the symbol ClientSideReverse is defined when this file is
  * compiled, ReverseQueue is left out, so that the client-side
@@ -20,28 +31,33 @@
 #include "queue.h"
 
 /*
- * Constants: MaxQueueSize, QueueArraySize
- * ---------------------------------------
- * The capacity of the queue and the size of the array, which
- * has one extra slot so that a full queue differs from an
- * empty one.
+ * Constants: MaxQueueSize, CursorRange
+ * ------------------------------------
+ * The capacity of the queue (also the size of the array) and
+ * the number of different values a cursor takes.
  */
 
 #define MaxQueueSize 100
-#define QueueArraySize (MaxQueueSize + 1)
+#define CursorRange (2 * MaxQueueSize)
 
 /*
  * Type: queueCDT
  * --------------
- * head is the index of the first element, tail the index of
- * the first free slot; the queue is empty when they are equal.
+ * slots   -- the circular array
+ * takeAt  -- cursor of the element that Dequeue returns next
+ * putAt   -- cursor of the slot that Enqueue fills next
  */
 
 struct queueCDT {
-    queueElementT elements[QueueArraySize];
-    int head;
-    int tail;
+    queueElementT slots[MaxQueueSize];
+    int takeAt;
+    int putAt;
 };
+
+/* Private function prototypes */
+
+static int Advance(int cursor);
+static queueElementT *SlotAt(queueADT queue, int index);
 
 /* Exported entries */
 
@@ -50,7 +66,8 @@ queueADT NewQueue(void)
     queueADT queue;
 
     queue = New(queueADT);
-    queue->head = queue->tail = 0;
+    queue->takeAt = 0;
+    queue->putAt = 0;
     return (queue);
 }
 
@@ -61,34 +78,51 @@ void FreeQueue(queueADT queue)
 
 void Enqueue(queueADT queue, queueElementT element)
 {
-    if (QueueIsFull(queue)) Error("Enqueue: queue is full");
-    queue->elements[queue->tail] = element;
-    queue->tail = (queue->tail + 1) % QueueArraySize;
+    if (QueueLength(queue) == MaxQueueSize) {
+        Error("Enqueue called on a full queue");
+    }
+    queue->slots[queue->putAt % MaxQueueSize] = element;
+    queue->putAt = Advance(queue->putAt);
 }
 
 queueElementT Dequeue(queueADT queue)
 {
-    queueElementT result;
+    queueElementT *slot;
 
-    if (QueueIsEmpty(queue)) Error("Dequeue: queue is empty");
-    result = queue->elements[queue->head];
-    queue->head = (queue->head + 1) % QueueArraySize;
-    return (result);
+    if (queue->takeAt == queue->putAt) {
+        Error("Dequeue called on an empty queue");
+    }
+    slot = SlotAt(queue, 0);
+    queue->takeAt = Advance(queue->takeAt);
+    return (*slot);
 }
 
 bool QueueIsEmpty(queueADT queue)
 {
-    return (queue->head == queue->tail);
+    return (queue->takeAt == queue->putAt);
 }
 
 bool QueueIsFull(queueADT queue)
 {
-    return ((queue->tail + 1) % QueueArraySize == queue->head);
+    return (QueueLength(queue) == MaxQueueSize);
 }
+
+/*
+ * Implementation notes: QueueLength
+ * ---------------------------------
+ * The length is the distance from takeAt forward to putAt.  If
+ * putAt has already started again from 0 and takeAt has not,
+ * the difference is negative and one full cursor range must be
+ * added to it.
+ */
 
 int QueueLength(queueADT queue)
 {
-    return ((QueueArraySize + queue->tail - queue->head) % QueueArraySize);
+    int distance;
+
+    distance = queue->putAt - queue->takeAt;
+    if (distance < 0) distance += CursorRange;
+    return (distance);
 }
 
 queueElementT GetQueueElement(queueADT queue, int index)
@@ -96,36 +130,65 @@ queueElementT GetQueueElement(queueADT queue, int index)
     if (index < 0 || index >= QueueLength(queue)) {
         Error("GetQueueElement: index out of range");
     }
-    return (queue->elements[(queue->head + index) % QueueArraySize]);
+    return (*SlotAt(queue, index));
 }
 
 /*
  * Implementation notes: ReverseQueue (array version)
  * --------------------------------------------------
  * The function exchanges the first element with the last, the
- * second with the next to last, and so on, for half the length
- * of the queue.  The two indices move toward each other around
- * the ring, so each step is taken modulo QueueArraySize (adding
- * QueueArraySize before the subtraction keeps the left operand
- * of % from becoming negative).  Head and tail do not change.
+ * second with the next to last, and so on, stopping when the
+ * two positions meet in the middle of the queue.  The
+ * positions are counted from the head of the queue, and SlotAt
+ * turns each of them into the address of the array slot, so
+ * the wrap-around is handled in one place.  The cursors do not
+ * change.
  */
 
 #ifndef ClientSideReverse
 
 void ReverseQueue(queueADT queue)
 {
-    queueElementT temp;
-    int i, lh, rh;
+    queueElementT *front, *back, saved;
+    int low, high;
 
-    lh = queue->head;
-    rh = (queue->tail + QueueArraySize - 1) % QueueArraySize;
-    for (i = QueueLength(queue) / 2; i > 0; i--) {
-        temp = queue->elements[lh];
-        queue->elements[lh] = queue->elements[rh];
-        queue->elements[rh] = temp;
-        lh = (lh + 1) % QueueArraySize;
-        rh = (rh + QueueArraySize - 1) % QueueArraySize;
+    low = 0;
+    high = QueueLength(queue) - 1;
+    while (low < high) {
+        front = SlotAt(queue, low++);
+        back = SlotAt(queue, high--);
+        saved = *front;
+        *front = *back;
+        *back = saved;
     }
 }
 
 #endif
+
+/* Private functions */
+
+/*
+ * Function: Advance
+ * Usage: cursor = Advance(cursor);
+ * --------------------------------
+ * Returns the cursor that follows the given one.
+ */
+
+static int Advance(int cursor)
+{
+    cursor++;
+    return ((cursor == CursorRange) ? 0 : cursor);
+}
+
+/*
+ * Function: SlotAt
+ * Usage: slot = SlotAt(queue, index);
+ * -----------------------------------
+ * Returns the address of the array slot that holds the element
+ * index positions behind the head of the queue.
+ */
+
+static queueElementT *SlotAt(queueADT queue, int index)
+{
+    return (&queue->slots[(queue->takeAt + index) % MaxQueueSize]);
+}

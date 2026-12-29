@@ -22,7 +22,7 @@
 
 /* Private function prototypes */
 
-static int GetScoreArray(int array[], int max);
+static int ReadValueList(int array[], int max);
 static void CountRanges(int array[], int n, int counts[]);
 static void DisplayVerticalHistogram(int counts[]);
 static int ColumnWidth(int range);
@@ -37,38 +37,42 @@ int main(void)
     printf("Enter the values (%d to %d), one per line.\n",
            MinValue, MaxValue);
     printf("Use %d to signal the end of the list.\n", Sentinel);
-    n = GetScoreArray(scores, MaxElements);
+    n = ReadValueList(scores, MaxElements);
     CountRanges(scores, n, counts);
     DisplayVerticalHistogram(counts);
     return 0;
 }
 
 /*
- * Function: GetScoreArray
- * Usage: n = GetScoreArray(array, max);
+ * Function: ReadValueList
+ * Usage: n = ReadValueList(array, max);
  * -------------------------------------
- * Reads integers into the array until the sentinel appears and
- * returns the effective size.  Values outside the range covered by
- * the histogram are refused and must be entered again.
+ * Stores in array the values typed by the user and returns how
+ * many there are.  The list ends at the first value equal to
+ * Sentinel.  A value that the histogram has no line for (below
+ * MinValue or above MaxValue) is not stored: the user is told so
+ * and asked again.  More than max accepted values is an error.
  */
 
-static int GetScoreArray(int array[], int max)
+static int ReadValueList(int array[], int max)
 {
-    int n, value;
+    int count, item;
 
-    n = 0;
-    while (TRUE) {
+    count = 0;
+    for (;;) {
         printf(" ? ");
-        value = GetInteger();
-        if (value == Sentinel) break;
-        if (value < MinValue || value > MaxValue) {
+        item = GetInteger();
+        if (item == Sentinel) return (count);
+        if (item >= MinValue && item <= MaxValue) {
+            if (count >= max) {
+                Error("The list cannot hold more than %d values", max);
+            }
+            array[count] = item;
+            count++;
+        } else {
             printf("That value is out of range.  Try again.\n");
-            continue;
         }
-        if (n == max) Error("Too many input items for array");
-        array[n++] = value;
     }
-    return (n);
 }
 
 /*

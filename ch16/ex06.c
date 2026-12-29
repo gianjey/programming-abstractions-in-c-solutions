@@ -95,9 +95,10 @@ static void MapDFS(nodeFnT fn, nodeADT start, void *clientData)
  * Function: RecMapDFS
  * Usage: RecMapDFS(fn, node, clientData, visited);
  * ------------------------------------------------
- * Processes the node, unless it is already in the visited set, and
- * then explores recursively the nodes to which it is connected.
- * The node enters the set before fn is called.
+ * Processes the node, which must not be in the visited set, and
+ * then explores recursively each of the nodes to which it is
+ * connected that has not been reached in the meantime.  The node
+ * enters the set before fn is called.
  */
 
 static void RecMapDFS(nodeFnT fn, nodeADT node, void *clientData,
@@ -105,11 +106,12 @@ static void RecMapDFS(nodeFnT fn, nodeADT node, void *clientData,
 {
     nodeADT target;
 
-    if (IsPtrElement(visited, node)) return;
     AddPtrElement(visited, node);
     fn(node, clientData);
     foreach (target in ConnectedNodes(node)) {
-        RecMapDFS(fn, target, clientData, visited);
+        if (!IsPtrElement(visited, target)) {
+            RecMapDFS(fn, target, clientData, visited);
+        }
     }
 }
 

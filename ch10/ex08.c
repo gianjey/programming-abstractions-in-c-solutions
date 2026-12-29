@@ -44,71 +44,82 @@
 #define MaxCashiers        100     /* upper limit of the search */
 
 /*
- * Type: customerT
- * ---------------
- * A customer is a pointer to a record holding the arrival time
- * and the service time still required.
+ * Type: shopperT
+ * --------------
+ * What a run needs to know about a customer: the time of
+ * arrival and the number of time units of service not yet
+ * received.
  */
 
 typedef struct {
-    int arrivalTime;
-    int serviceTime;
-} *customerT;
+    int arrivedAt;
+    int serviceLeft;
+} shopperT;
 
 /*
- * Type: simDataT
- * --------------
- * The data of one run of the simulation.  The number of
- * cashiers is a variable here, so the array of customers being
- * served (NULL for a free cashier) is allocated dynamically.
+ * Type: tallyT
+ * ------------
+ * The figures collected during one run.
  */
 
 typedef struct {
-    queueADT queue;
-    int numCashiers;
-    customerT *activeCustomers;
-    int time;
-    int numServed;
-    long totalWaitTime;
-} simDataT;
+    int served;          /* customers who reached a cashier */
+    long waitSum;        /* sum of their waiting times      */
+} tallyT;
 
 /* Private function prototypes */
 
+static void ShowParameters(void);
 static double AverageWait(int numCashiers, int seed);
-static void InitializeSimulation(simDataT *sdp, int numCashiers);
-static void RunSimulation(simDataT *sdp);
-static void EnqueueCustomer(simDataT *sdp);
-static void ProcessCashier(simDataT *sdp, int k);
-static void FreeSimulation(simDataT *sdp);
+static void LetShopperIn(queueADT line, int now);
+static void WorkOneCycle(shopperT **cashier, queueADT line,
+                         int now, tallyT *tally);
 
 /* Main program */
 
 int main(int argc, char *argv[])
 {
-    int seed, n;
+    int seed, cashiers;
+    bool found;
     double wait;
 
     seed = (argc > 1) ? atoi(argv[1]) : (int) time(NULL);
-    printf("Simulation parameters:\n");
-    printf("  SimulationTime:     %4d\n", (int) SimulationTime);
-    printf("  ArrivalProbability: %7.2f\n", (double) ArrivalProbability);
-    printf("  MinServiceTime:     %4d\n", (int) MinServiceTime);
-    printf("  MaxServiceTime:     %4d\n", (int) MaxServiceTime);
-    printf("  MaxAverageWait:     %7.2f\n", (double) MaxAverageWait);
-    printf("\n");
+    ShowParameters();
     printf("Cashiers   Average waiting time\n");
-    for (n = 1; n <= MaxCashiers; n++) {
-        wait = AverageWait(n, seed);
-        printf("%5d      %10.2f\n", n, wait);
-        if (wait <= MaxAverageWait) break;
+    found = FALSE;
+    cashiers = 0;
+    while (!found && cashiers < MaxCashiers) {
+        cashiers++;
+        wait = AverageWait(cashiers, seed);
+        printf("%5d      %10.2f\n", cashiers, wait);
+        found = (wait <= MaxAverageWait);
     }
     printf("\n");
-    if (n > MaxCashiers) {
-        printf("Even %d cashiers are not enough.\n", (int) MaxCashiers);
+    if (found) {
+        printf("Cashiers needed: %d\n", cashiers);
     } else {
-        printf("Cashiers needed: %d\n", n);
+        printf("Even %d cashiers are not enough.\n", (int) MaxCashiers);
     }
     return (0);
+}
+
+/*
+ * Function: ShowParameters
+ * Usage: ShowParameters();
+ * ------------------------
+ * Displays the values of the parameters common to all runs.
+ */
+
+static void ShowParameters(void)
+{
+    printf("Simulation parameters:\n");
+    printf("  %-20s%4d\n", "SimulationTime:", (int) SimulationTime);
+    printf("  %-20s%7.2f\n", "ArrivalProbability:",
+           (double) ArrivalProbability);
+    printf("  %-20s%4d\n", "MinServiceTime:", (int) MinServiceTime);
+    printf("  %-20s%4d\n", "MaxServiceTime:", (int) MaxServiceTime);
+    printf("  %-20s%7.2f\n", "MaxAverageWait:", (double) MaxAverageWait);
+    printf("\n");
 }
 
 /*
@@ -118,139 +129,98 @@ int main(int argc, char *argv[])
  * Runs one complete simulation with the given number of
  * cashiers, starting the random numbers from seed, and returns
  * the average time the customers spent in line.
+ *
+ * Customers arrive during the first SimulationTime units;
+ * after that the run goes on only as long as somebody is still
+ * waiting in line.  Because arrivals are the only events that
+ * use random numbers, and they do not depend on the cashiers,
+ * every run with the same seed generates the same customers.
+ *
+ * Before returning, the function releases the storage of the
+ * run.  The line is empty by then, so the only customers left
+ * are those at a cashier.
  */
 
 static double AverageWait(int numCashiers, int seed)
 {
-    simDataT simData;
-    double result;
+    queueADT line;
+    shopperT **atCashier;
+    tallyT tally;
+    int now, k;
 
     srand(seed);
-    InitializeSimulation(&simData, numCashiers);
-    RunSimulation(&simData);
-    if (simData.numServed == 0) {
-        result = 0;
-    } else {
-        result = (double) simData.totalWaitTime / simData.numServed;
-    }
-    FreeSimulation(&simData);
-    return (result);
-}
-
-/*
- * Function: InitializeSimulation
- * Usage: InitializeSimulation(&simData, numCashiers);
- * ---------------------------------------------------
- * Prepares the data block for a run with numCashiers cashiers.
- */
-
-static void InitializeSimulation(simDataT *sdp, int numCashiers)
-{
-    int k;
-
-    sdp->queue = NewQueue();
-    sdp->numCashiers = numCashiers;
-    sdp->activeCustomers = NewArray(numCashiers, customerT);
+    line = NewQueue();
+    atCashier = NewArray(numCashiers, shopperT *);
     for (k = 0; k < numCashiers; k++) {
-        sdp->activeCustomers[k] = NULL;
+        atCashier[k] = NULL;
     }
-    sdp->numServed = 0;
-    sdp->totalWaitTime = 0;
+    tally.served = 0;
+    tally.waitSum = 0;
+    now = 0;
+    while (now < SimulationTime || !QueueIsEmpty(line)) {
+        if (now < SimulationTime && RandomChance(ArrivalProbability)) {
+            LetShopperIn(line, now);
+        }
+        for (k = 0; k < numCashiers; k++) {
+            WorkOneCycle(&atCashier[k], line, now, &tally);
+        }
+        now++;
+    }
+    for (k = 0; k < numCashiers; k++) {
+        if (atCashier[k] != NULL) FreeBlock(atCashier[k]);
+    }
+    FreeBlock(atCashier);
+    FreeQueue(line);
+    if (tally.served == 0) return (0);
+    return ((double) tally.waitSum / tally.served);
 }
 
 /*
- * Function: RunSimulation
- * Usage: RunSimulation(&simData);
+ * Function: LetShopperIn
+ * Usage: LetShopperIn(line, now);
  * -------------------------------
- * Runs the simulation.  Customers arrive during the first
- * SimulationTime units; after that the loop goes on only as
- * long as somebody is still waiting in line.  Because arrivals
- * are the only events that use random numbers, and they do not
- * depend on the cashiers, every run with the same seed
- * generates the same customers.
+ * Creates a customer who arrives at time now, with a random
+ * service time, and puts that customer at the end of the line.
  */
 
-static void RunSimulation(simDataT *sdp)
+static void LetShopperIn(queueADT line, int now)
 {
-    int k;
+    shopperT *shopper;
 
-    for (sdp->time = 0;
-         sdp->time < SimulationTime || !QueueIsEmpty(sdp->queue);
-         sdp->time++) {
-        if (sdp->time < SimulationTime
-            && RandomChance(ArrivalProbability)) {
-            EnqueueCustomer(sdp);
-        }
-        for (k = 0; k < sdp->numCashiers; k++) {
-            ProcessCashier(sdp, k);
-        }
-    }
+    shopper = New(shopperT *);
+    shopper->arrivedAt = now;
+    shopper->serviceLeft = RandomInteger(MinServiceTime, MaxServiceTime);
+    Enqueue(line, shopper);
 }
 
 /*
- * Function: EnqueueCustomer
- * Usage: EnqueueCustomer(&simData);
- * ---------------------------------
- * Creates a new customer and puts it at the end of the line.
+ * Function: WorkOneCycle
+ * Usage: WorkOneCycle(&atCashier[k], line, now, &tally);
+ * ------------------------------------------------------
+ * Performs one time cycle for one cashier; the first argument
+ * is the address of the variable that holds the customer at
+ * that cashier (NULL for a free cashier).  A busy cashier uses
+ * up one unit of service time or, when none is left, lets the
+ * customer go; a free one calls the next customer in line.
  */
 
-static void EnqueueCustomer(simDataT *sdp)
+static void WorkOneCycle(shopperT **cashier, queueADT line,
+                         int now, tallyT *tally)
 {
-    customerT c;
+    shopperT *shopper;
 
-    c = New(customerT);
-    c->arrivalTime = sdp->time;
-    c->serviceTime = RandomInteger(MinServiceTime, MaxServiceTime);
-    Enqueue(sdp->queue, c);
-}
-
-/*
- * Function: ProcessCashier
- * Usage: ProcessCashier(&simData, k);
- * -----------------------------------
- * Performs one time cycle for cashier k: a free cashier takes
- * the next customer in line; a busy one uses up one unit of
- * service time or, when none is left, dismisses the customer.
- */
-
-static void ProcessCashier(simDataT *sdp, int k)
-{
-    customerT c;
-
-    c = sdp->activeCustomers[k];
-    if (c == NULL) {
-        if (!QueueIsEmpty(sdp->queue)) {
-            c = Dequeue(sdp->queue);
-            sdp->activeCustomers[k] = c;
-            sdp->numServed++;
-            sdp->totalWaitTime += sdp->time - c->arrivalTime;
+    shopper = *cashier;
+    if (shopper != NULL) {
+        if (shopper->serviceLeft > 0) {
+            shopper->serviceLeft--;
+        } else {
+            FreeBlock(shopper);
+            *cashier = NULL;
         }
-    } else if (c->serviceTime == 0) {
-        FreeBlock(c);
-        sdp->activeCustomers[k] = NULL;
-    } else {
-        c->serviceTime--;
+    } else if (!QueueIsEmpty(line)) {
+        shopper = Dequeue(line);
+        *cashier = shopper;
+        tally->served++;
+        tally->waitSum += now - shopper->arrivedAt;
     }
-}
-
-/*
- * Function: FreeSimulation
- * Usage: FreeSimulation(&simData);
- * --------------------------------
- * Releases the storage used by a run: the customers still at a
- * cashier (the line is empty when a run ends), the array and
- * the queue.
- */
-
-static void FreeSimulation(simDataT *sdp)
-{
-    int k;
-
-    for (k = 0; k < sdp->numCashiers; k++) {
-        if (sdp->activeCustomers[k] != NULL) {
-            FreeBlock(sdp->activeCustomers[k]);
-        }
-    }
-    FreeBlock(sdp->activeCustomers);
-    FreeQueue(sdp->queue);
 }

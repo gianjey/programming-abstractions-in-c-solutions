@@ -7,6 +7,13 @@
  * three decimal digits, that is an integer between 0 and 999,
  * instead of a single digit.  In other words the number is stored
  * in base 1000, least significant group first.
+ *
+ * The starting point is bigint.c in the chapter folder (the module
+ * used by exercises 9 and 10).  The arithmetic there is written in
+ * terms of the constant Radix, so here it only needs the new value
+ * of that constant; what had to be rewritten are the conversions
+ * from and to strings, because a cell no longer corresponds to one
+ * character.
  */
 
 #include <stdio.h>
@@ -19,225 +26,250 @@
  * Constants
  * ---------
  * GroupDigits -- Number of decimal digits stored in one cell
- * GroupBase   -- 10 to the power GroupDigits
+ * Radix       -- 10 to the power GroupDigits: each cell holds a
+ *                value from 0 to Radix - 1
  */
 
 #define GroupDigits 3
-#define GroupBase   1000
+#define Radix       1000
 
 /*
  * Type: bigIntCDT
  * ---------------
- * A bigIntADT is either NULL, which stands for 0, or a cell holding
- * a group g (0 <= g < GroupBase) and a bigIntADT n, which stands for
- * GroupBase * n + g.  The integer 1,234,567,890 is therefore the
- * list 890 -> 567 -> 234 -> 1.  The most significant group of a
- * number is never 0.
+ * The number 0 is the NULL pointer.  Any other number is a pointer
+ * to a cell whose value is low + Radix * (the number rest).  The
+ * integer 1,234,567,890 is therefore the chain 890 -> 567 -> 234
+ * -> 1.  The cell at the far end of the chain, which holds the most
+ * significant group, never holds 0; Cell is the only function that
+ * allocates cells and it enforces this rule.  Cells are never
+ * changed once they are part of a number, so numbers may share
+ * their high-order cells.
  */
 
 struct bigIntCDT {
-    int finalGroup;
-    bigIntADT leadingGroups;
+    int low;
+    bigIntADT rest;
 };
 
 /* Private function prototypes */
 
-static bigIntADT AddWithCarry(bigIntADT n1, bigIntADT n2, int carry);
-static bigIntADT MultiplyByGroup(bigIntADT n, int group, int carry);
-static int DigitsToGroup(string str, int start, int finish);
-static string GroupToString(int group, bool pad);
-static bigIntADT GroupCons(bigIntADT n, int group);
-static bigIntADT LeadingGroups(bigIntADT n);
-static int FinalGroup(bigIntADT n);
+static bigIntADT Cell(int low, bigIntADT rest);
+static void CheckDigits(string str);
+static bigIntADT Sum(bigIntADT a, bigIntADT b, int carry);
+static bigIntADT Scale(bigIntADT n, int factor, int carry);
 
 /* Exported entries */
 
+/*
+ * Implementation notes: NewBigInt
+ * -------------------------------
+ * The first loop finds the weight of the leading group of i, the
+ * largest power of Radix that is not greater than i.  The second
+ * one extracts the groups from the leading one down, so that each
+ * of them goes in front of the chain built so far.
+ */
+
 bigIntADT NewBigInt(int i)
 {
+    bigIntADT result;
+    int weight;
+
     if (i < 0) Error("NewBigInt: negative integers are not supported");
-    if (i == 0) return (NULL);
-    return (GroupCons(NewBigInt(i / GroupBase), i % GroupBase));
+    weight = 1;
+    while (i / weight >= Radix) weight *= Radix;
+    result = NULL;
+    while (weight > 0) {
+        result = Cell(i / weight % Radix, result);
+        weight /= Radix;
+    }
+    return (result);
 }
 
 /*
  * Implementation notes: StringToBigInt
  * ------------------------------------
- * The last three characters of the string (or the whole string, if
- * it is shorter) form the final group; the characters before them
- * are converted by the recursive call.
+ * The string is cut into groups from the left.  So that all the
+ * later groups have exactly three characters, the first one takes
+ * what is left over: one, two or three characters, according to
+ * the length of the string.  Each completed group is of lower
+ * order than all those before it and goes in front of the chain;
+ * groups of zeros at the beginning of the string leave no cell.
  */
 
 bigIntADT StringToBigInt(string str)
 {
-    int len, start;
+    bigIntADT result;
+    int i, pending, group;
 
-    len = StringLength(str);
-    if (len == 0) return (NULL);
-    start = (len > GroupDigits) ? len - GroupDigits : 0;
-    return (GroupCons(StringToBigInt(SubString(str, 0, start - 1)),
-                      DigitsToGroup(str, start, len - 1)));
+    CheckDigits(str);
+    result = NULL;
+    group = 0;
+    pending = (StringLength(str) + GroupDigits - 1) % GroupDigits + 1;
+    for (i = 0; str[i] != '\0'; i++) {
+        group = 10 * group + (str[i] - '0');
+        if (--pending == 0) {
+            result = Cell(group, result);
+            group = 0;
+            pending = GroupDigits;
+        }
+    }
+    return (result);
 }
 
 /*
  * Implementation notes: BigIntToString
  * ------------------------------------
- * The most significant group is written as an ordinary integer;
- * every other group must be written with exactly three digits, so
- * that for example the group 7 appears as 007.
+ * The buffer has room for three characters per cell and is filled
+ * backwards, because the cells are visited from the least
+ * significant group up.  Every group is written with all its three
+ * digits, so that for example the group 7 appears as 007; this is
+ * wrong only for the leading group, whose extra zeros (at most two,
+ * since that group is not 0) are skipped when the result is copied
+ * out of the buffer.
  */
 
 string BigIntToString(bigIntADT n)
 {
-    if (LeadingGroups(n) == NULL) {
-        return (GroupToString(FinalGroup(n), FALSE));
+    bigIntADT cp;
+    string buffer, result;
+    int length, pos, k, group;
+
+    if (n == NULL) return (CopyString("0"));
+    length = 0;
+    for (cp = n; cp != NULL; cp = cp->rest) length += GroupDigits;
+    buffer = GetBlock(length + 1);
+    buffer[length] = '\0';
+    pos = length;
+    for (cp = n; cp != NULL; cp = cp->rest) {
+        group = cp->low;
+        for (k = 0; k < GroupDigits; k++) {
+            buffer[--pos] = (char) ('0' + group % 10);
+            group /= 10;
+        }
     }
-    return (Concat(BigIntToString(LeadingGroups(n)),
-                   GroupToString(FinalGroup(n), TRUE)));
+    while (buffer[pos] == '0') pos++;
+    result = CopyString(buffer + pos);
+    FreeBlock(buffer);
+    return (result);
 }
 
 bigIntADT AddBigInt(bigIntADT n1, bigIntADT n2)
 {
-    return (AddWithCarry(n1, n2, 0));
+    return (Sum(n1, n2, 0));
 }
 
 /*
  * Implementation notes: MultiplyBigInt
  * ------------------------------------
- * If g is the final group of n1 and m the number formed by its
- * leading groups, then n1 * n2 = g * n2 + 1000 * (m * n2).
- * Multiplying by 1000 just adds a group of zeros in front of the
- * list.  Compared with the one-digit version, the recursion is a
- * third as deep and each level handles three digits at once.
+ * A product with a zero factor is zero.  Otherwise n1 is its low
+ * group plus Radix times the rest of it, so the product is n2
+ * times that group, plus the product of n2 and the rest of n1
+ * moved up one position by a cell holding 0.  Compared with the
+ * one-digit version, the recursion is a third as deep and each
+ * level handles three digits at once.
  */
 
 bigIntADT MultiplyBigInt(bigIntADT n1, bigIntADT n2)
 {
-    if (n1 == NULL) return (NULL);
-    return (AddBigInt(MultiplyByGroup(n2, FinalGroup(n1), 0),
-                      GroupCons(MultiplyBigInt(LeadingGroups(n1), n2),
-                                0)));
+    bigIntADT upper;
+
+    if (n1 == NULL || n2 == NULL) return (NULL);
+    upper = MultiplyBigInt(n1->rest, n2);
+    return (Sum(Scale(n2, n1->low, 0), Cell(0, upper), 0));
 }
 
 /* Private functions */
 
 /*
- * Function: AddWithCarry
- * Usage: n = AddWithCarry(n1, n2, carry);
- * ---------------------------------------
- * Returns n1 + n2 + carry, where carry is 0 or 1.  The sum of the
- * two final groups and the carry is at most 1999; its last three
- * digits are the final group of the result and the rest is carried
- * into the sum of the leading groups.
+ * Function: Cell
+ * Usage: n = Cell(low, rest);
+ * ---------------------------
+ * Returns the number low + Radix * rest, where low is between 0
+ * and Radix - 1.  When both parts are zero the result is the number
+ * zero itself, NULL, and no cell is allocated.
  */
 
-static bigIntADT AddWithCarry(bigIntADT n1, bigIntADT n2, int carry)
+static bigIntADT Cell(int low, bigIntADT rest)
 {
-    int sum;
+    bigIntADT cp;
 
-    if (n1 == NULL && n2 == NULL && carry == 0) return (NULL);
-    sum = FinalGroup(n1) + FinalGroup(n2) + carry;
-    return (GroupCons(AddWithCarry(LeadingGroups(n1),
-                                   LeadingGroups(n2), sum / GroupBase),
-                      sum % GroupBase));
+    if (rest == NULL && low == 0) return (NULL);
+    cp = New(bigIntADT);
+    cp->rest = rest;
+    cp->low = low;
+    return (cp);
 }
 
 /*
- * Function: MultiplyByGroup
- * Usage: n = MultiplyByGroup(n, group, carry);
- * --------------------------------------------
- * Returns n * group + carry, where group and carry are both less
- * than GroupBase.  The intermediate product is at most
- * 999 * 999 + 999 = 998,999, which fits easily in an int, and the
- * carry passed to the next level is again less than GroupBase.
+ * Function: CheckDigits
+ * Usage: CheckDigits(str);
+ * ------------------------
+ * Stops the program with an error message if str contains a
+ * character that is not a decimal digit.  When there are several,
+ * the one reported is the last one in the string.
  */
 
-static bigIntADT MultiplyByGroup(bigIntADT n, int group, int carry)
+static void CheckDigits(string str)
 {
-    int product;
+    int i;
 
-    if (n == NULL) return (NewBigInt(carry));
-    product = FinalGroup(n) * group + carry;
-    return (GroupCons(MultiplyByGroup(LeadingGroups(n), group,
-                                      product / GroupBase),
-                      product % GroupBase));
-}
-
-/*
- * Function: DigitsToGroup
- * Usage: group = DigitsToGroup(str, start, finish);
- * -------------------------------------------------
- * Returns the integer written with the characters of str at index
- * positions start through finish, all of which must be digits.
- */
-
-static int DigitsToGroup(string str, int start, int finish)
-{
-    int i, group;
-
-    group = 0;
-    for (i = start; i <= finish; i++) {
+    for (i = StringLength(str) - 1; i >= 0; i--) {
         if (!isdigit((unsigned char) str[i])) {
-            Error("StringToBigInt: illegal digit %c", str[i]);
+            Error("StringToBigInt: '%c' is not a decimal digit", str[i]);
         }
-        group = 10 * group + (str[i] - '0');
     }
-    return (group);
 }
 
 /*
- * Function: GroupToString
- * Usage: str = GroupToString(group, pad);
- * ---------------------------------------
- * Converts a group to a string.  If pad is TRUE the string always
- * has GroupDigits characters, with zeros added on the left.
+ * Function: Sum
+ * Usage: n = Sum(a, b, carry);
+ * ----------------------------
+ * Returns a + b + carry, where carry is 0 or 1.  If there is no
+ * carry and one of the numbers has no more cells, the answer is
+ * what remains of the other, which is returned as it is.  In every
+ * other case the low groups that exist are added to the carry; the
+ * total is at most 1999, its last three digits are the low group
+ * of the result and the rest is the carry for the sum of the
+ * remaining cells.
  */
 
-static string GroupToString(int group, bool pad)
+static bigIntADT Sum(bigIntADT a, bigIntADT b, int carry)
 {
-    string str;
+    int total;
 
-    str = IntegerToString(group);
-    while (pad && StringLength(str) < GroupDigits) {
-        str = Concat("0", str);
+    if (carry == 0) {
+        if (a == NULL) return (b);
+        if (b == NULL) return (a);
     }
-    return (str);
+    total = carry;
+    if (a != NULL) {
+        total += a->low;
+        a = a->rest;
+    }
+    if (b != NULL) {
+        total += b->low;
+        b = b->rest;
+    }
+    return (Cell(total % Radix, Sum(a, b, total / Radix)));
 }
 
 /*
- * Function: GroupCons
- * Usage: n = GroupCons(leadingGroups, finalGroup);
- * ------------------------------------------------
- * Returns the number GroupBase * leadingGroups + finalGroup.  A
- * zero group is never attached to the number 0, so that no value
- * ever has leading zero groups and 0 is always represented by NULL.
+ * Function: Scale
+ * Usage: n = Scale(n, factor, carry);
+ * -----------------------------------
+ * Returns n * factor + carry, where factor and carry are both less
+ * than Radix.  The intermediate total is at most
+ * 999 * 999 + 999 = 998,999, which fits easily in an int, and the
+ * carry passed to the next cell is again less than Radix; past the
+ * last cell only the carry is left.  If factor is 0 every group
+ * comes out as 0 and Cell reduces the result to NULL.
  */
 
-static bigIntADT GroupCons(bigIntADT n, int group)
+static bigIntADT Scale(bigIntADT n, int factor, int carry)
 {
-    bigIntADT cell;
+    int total;
 
-    if (n == NULL && group == 0) return (NULL);
-    cell = New(bigIntADT);
-    cell->finalGroup = group;
-    cell->leadingGroups = n;
-    return (cell);
-}
-
-/*
- * Functions: LeadingGroups, FinalGroup
- * Usage: prefix = LeadingGroups(n);
- *        last = FinalGroup(n);
- * ------------------------------------
- * These functions return n / 1000 and n % 1000.  They accept NULL,
- * whose leading groups and final group are both zero.
- */
-
-static bigIntADT LeadingGroups(bigIntADT n)
-{
-    return ((n == NULL) ? NULL : n->leadingGroups);
-}
-
-static int FinalGroup(bigIntADT n)
-{
-    return ((n == NULL) ? 0 : n->finalGroup);
+    if (n == NULL) return (Cell(carry, NULL));
+    total = n->low * factor + carry;
+    return (Cell(total % Radix, Scale(n->rest, factor, total / Radix)));
 }
