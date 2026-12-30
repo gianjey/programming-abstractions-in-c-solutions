@@ -64,6 +64,12 @@ Immagini prodotte da alcune delle soluzioni (ricavate dall'output dei programmi 
 | ![House](images/ch17-house.png)<br>Casa - [ch17/ex05](ch17/ex05) | ![Rainbow](images/ch17-rainbow.png)<br>Arcobaleno - [ch17/ex06](ch17/ex06) | ![Koch snowflake](images/ch17-snowflake.png)<br>Fiocco di neve di Koch - [ch17/ex09](ch17/ex09) |
 | ![Random maze](images/ch17-maze.png)<br>Generatore casuale di labirinti - [ch17/ex14](ch17/ex14) | | |
 
+La maggior parte dei programmi lavora sulla console. Tre esecuzioni reali (30 dicembre 2026, MinGW gcc 15.2 e JDK 21):
+
+| | | |
+|---|---|---|
+| <img src="images/ch06-queens-knight.png" alt="Output su console: otto regine disposte su una scacchiera e un giro del cavallo sulle 64 caselle" width="330"><br>Backtracking: le otto regine ([ch06/ex08.c](ch06/ex08.c)) e un giro del cavallo ([ch06/ex07.c](ch06/ex07.c)) | <img src="images/ch14-basic.png" alt="Sessione con l'interprete BASIC minimale: un programma che calcola il fattoriale di 5 viene scritto, eseguito ed elencato" width="290"><br>L'interprete BASIC minimale di [ch14/ex16](ch14/ex16) alle prese con un piccolo programma per il fattoriale | <img src="images/ch17-tests.png" alt="I programmi di test dei 14 esercizi del capitolo 17, ognuno termina con la riga All tests passed" width="290"><br>`make test` in `ch17`: il programma di test di ciascuno dei 14 esercizi in Java (solo le righe di riepilogo) |
+
 ## Compilazione
 
 Per i capitoli in C servono `gcc` e `make`:

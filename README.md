@@ -61,6 +61,12 @@ Pictures produced by some of the solutions (drawn from the programs' own output)
 | ![House](images/ch17-house.png)<br>House - [ch17/ex05](ch17/ex05) | ![Rainbow](images/ch17-rainbow.png)<br>Rainbow - [ch17/ex06](ch17/ex06) | ![Koch snowflake](images/ch17-snowflake.png)<br>Koch snowflake - [ch17/ex09](ch17/ex09) |
 | ![Random maze](images/ch17-maze.png)<br>Random maze generator - [ch17/ex14](ch17/ex14) | | |
 
+Most of the programs work on the console. Three real runs (30 December 2026, MinGW gcc 15.2 and JDK 21):
+
+| | | |
+|---|---|---|
+| <img src="images/ch06-queens-knight.png" alt="Console output: eight queens placed on a chessboard and a knight's tour of the 64 squares" width="330"><br>Backtracking: the eight queens ([ch06/ex08.c](ch06/ex08.c)) and a knight's tour ([ch06/ex07.c](ch06/ex07.c)) | <img src="images/ch14-basic.png" alt="Session with the minimal BASIC interpreter: a program that computes the factorial of 5 is typed, run and listed" width="290"><br>The minimal BASIC interpreter of [ch14/ex16](ch14/ex16) running a small factorial program | <img src="images/ch17-tests.png" alt="The test programs of the 14 exercises of chapter 17, each ending with the line All tests passed" width="290"><br>`make test` in `ch17`: the test program of each of the 14 Java exercises (only the summary lines) |
+
 ## Build
 
 C chapters need `gcc` and `make`:
